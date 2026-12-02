@@ -98,18 +98,17 @@ jobs:
         run: |
           set -euo pipefail
           NAME="${{ steps.pin.outputs.name }}"
-          NUM=$(gh issue list --state open --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
-          if [ -z "${NUM}" ]; then
-            NUM=$(gh issue create \
+          URL=$(gh issue list --state open --search "\"cascade: ${NAME}\" in:title" --json url --jq '.[0].url // empty')
+          if [ -z "${URL}" ]; then
+            URL=$(gh issue create \
               --title "cascade: ${NAME}" \
-              --body "Tracking issue for the cascade seeded by \`${{ steps.seed.outputs.seed }}\`." \
-              | sed 's|.*/issues/||')
-            echo "created tracking issue #${NUM}"
+              --body "Tracking issue for the cascade seeded by \`${{ steps.seed.outputs.seed }}\`.")
+            echo "created tracking issue ${URL}"
           else
-            echo "reusing tracking issue #${NUM}"
+            echo "reusing tracking issue ${URL}"
           fi
-          gh issue edit "${NUM}" --add-label cascade >/dev/null 2>&1 || true
-          echo "num=${NUM}" >> "$GITHUB_OUTPUT"
+          gh issue edit "${URL}" --add-label cascade >/dev/null 2>&1 || true
+          echo "num=${URL##*/}" >> "$GITHUB_OUTPUT"
       -
         name: Apply pin to pros.cmake on pin/<node>
         id: apply
@@ -147,6 +146,19 @@ jobs:
             -m "Resolves #${ISSUE}"
           git push --force-with-lease origin "pin/${NAME}"
           echo "changed=true" >> "$GITHUB_OUTPUT"
+      -
+        name: Close tracking issue if nothing active
+        if: steps.apply.outputs.changed == 'false'
+        run: |
+          set -euo pipefail
+          NAME="${{ steps.pin.outputs.name }}"
+          ISSUE="${{ steps.issue.outputs.num }}"
+          if gh pr view "pin/${NAME}" --json url >/dev/null 2>&1; then
+            echo "open pin/${NAME} PR exists — leaving issue #${ISSUE} open"
+          else
+            gh issue close "${ISSUE}" --comment "cascade run: pin already current and no open \`pin/${NAME}\` PR — no active cascade to track"
+            echo "closed tracking issue #${ISSUE}"
+          fi
       -
         name: Open or update pin PR
         if: steps.apply.outputs.changed == 'true'
