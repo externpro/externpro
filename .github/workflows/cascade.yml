@@ -1,0 +1,176 @@
+name: cascade
+# stateless cascade coordinator — every invocation recomputes from
+# cmake/deps.json (graph), the releases API (published), and
+# pros.cmake/pros-cascade.cmake (pins); no persisted state
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'seed node name@tag (e.g. libsodium@xpv2.0.1.4); find_package-style aliases ok'
+        required: true
+        type: string
+      abort:
+        description: 'fold-the-prefix abort of the named cascade (not yet implemented)'
+        required: false
+        type: boolean
+        default: false
+  repository_dispatch:
+    types: [cascade-seed]
+concurrency:
+  group: cascade
+jobs:
+  coordinate:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Resolve seed
+        id: seed
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            SEED="${{ github.event.client_payload.node }}@${{ github.event.client_payload.tag }}"
+          else
+            SEED="${{ inputs.seed }}"
+          fi
+          if [ "${{ inputs.abort || false }}" = "true" ]; then
+            echo "Error: abort is not yet implemented" >&2
+            exit 1
+          fi
+          if [[ ! "${SEED}" =~ ^[^@]+@[^@]+$ ]]; then
+            echo "Error: seed must be <name>@<tag>, got '${SEED}'" >&2
+            exit 1
+          fi
+          echo "seed=${SEED}" >> "$GITHUB_OUTPUT"
+          echo "seed: ${SEED}"
+      -
+        name: Checkout externpro
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      -
+        name: Compute attested pin (xpcascade MODE=pin)
+        id: pin
+        run: |
+          set -euo pipefail
+          SEED="${{ steps.seed.outputs.seed }}"
+          # stdout = the set(xp_...) block; warnings (e.g. superseded tag) go
+          # to stderr and land in the log
+          cmake -P cmake/xpcascade.cmake -DMODE=pin "-DSEED=${SEED}" > pin.txt
+          cat pin.txt
+          name=$(sed -n 's/^set(xp_\([^ )]*\).*/\1/p' pin.txt | head -1)
+          tag=$(sed -n 's/.* TAG \([^ )]*\).*/\1/p' pin.txt | head -1)
+          repo=$(sed -n 's/.* REPO \([^ )]*\).*/\1/p' pin.txt | head -1)
+          [ -n "${name}" ] && [ -n "${tag}" ] || { echo "Error: could not parse pin output" >&2; exit 1; }
+          {
+            echo "name=${name}"
+            echo "tag=${tag}"
+            echo "repo=${repo}"
+          } >> "$GITHUB_OUTPUT"
+          rm -rf .xpcascade-pin
+      -
+        name: Compute affected set (xpcascade build-order)
+        id: order
+        run: |
+          set -euo pipefail
+          cmake -P cmake/xpcascade.cmake "-DSEED=${{ steps.pin.outputs.name }}" > bo.json 2>/dev/null
+          cat bo.json
+          actionable=$(python3 -c "import json; print(sum(len(l) for l in json.load(open('bo.json'))['levels']))")
+          echo "actionable=${actionable}" >> "$GITHUB_OUTPUT"
+          echo "affected (actionable) dependents: ${actionable}"
+      -
+        name: Wavefront guard
+        if: steps.order.outputs.actionable != '0'
+        run: |
+          echo "::error::affected set ${{ steps.order.outputs.actionable }} > 0 — wavefront path not yet implemented (cascade/<seed> branches are a later slice of issue 363)"
+          exit 1
+      -
+        name: Ensure labels exist
+        run: |
+          gh label create "cascade" --color "5319E7" --description "part of an active dependency cascade" >/dev/null 2>&1 || true
+      -
+        name: Find or create tracking issue
+        id: issue
+        run: |
+          set -euo pipefail
+          NAME="${{ steps.pin.outputs.name }}"
+          NUM=$(gh issue list --state open --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
+          if [ -z "${NUM}" ]; then
+            NUM=$(gh issue create \
+              --title "cascade: ${NAME}" \
+              --body "Tracking issue for the cascade seeded by \`${{ steps.seed.outputs.seed }}\`." \
+              | sed 's|.*/issues/||')
+            echo "created tracking issue #${NUM}"
+          else
+            echo "reusing tracking issue #${NUM}"
+          fi
+          gh issue edit "${NUM}" --add-label cascade >/dev/null 2>&1 || true
+          echo "num=${NUM}" >> "$GITHUB_OUTPUT"
+      -
+        name: Apply pin to pros.cmake on pin/<node>
+        id: apply
+        run: |
+          set -euo pipefail
+          NAME="${{ steps.pin.outputs.name }}"
+          TAG="${{ steps.pin.outputs.tag }}"
+          ISSUE="${{ steps.issue.outputs.num }}"
+          SEED="${{ steps.seed.outputs.seed }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B "pin/${NAME}" origin/main
+          python3 - "$NAME" <<'PY'
+          import re, sys
+          name = sys.argv[1]
+          pin = open('pin.txt').read().rstrip() + '\n'
+          src = open('cmake/pros.cmake').read()
+          new, n = re.subn(r'set\(xp_%s\b[^)]*\)' % re.escape(name), pin.rstrip(), src)
+          if n == 0:
+              new = src.rstrip() + '\n\n' + pin
+          open('cmake/pros.cmake', 'w').write(new)
+          PY
+          if git diff --quiet; then
+            echo "pin already current — nothing to do"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff cmake/pros.cmake
+          git add cmake/pros.cmake
+          # pros: style per convention — "from github/<org>" off the pin's REPO
+          FROM=$(echo "${{ steps.pin.outputs.repo }}" | sed 's|\.com/\([^/]*\)/.*|/\1|')
+          git commit -m "pros: ${NAME} ${TAG} from ${FROM}" \
+            -m "Cascade: ${SEED}" \
+            -m "Resolves #${ISSUE}"
+          git push --force-with-lease origin "pin/${NAME}"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      -
+        name: Open or update pin PR
+        if: steps.apply.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NAME="${{ steps.pin.outputs.name }}"
+          TAG="${{ steps.pin.outputs.tag }}"
+          ISSUE="${{ steps.issue.outputs.num }}"
+          SEED="${{ steps.seed.outputs.seed }}"
+          if gh pr view "pin/${NAME}" --json url --jq .url >/dev/null 2>&1; then
+            PR=$(gh pr view "pin/${NAME}" --json url --jq .url)
+            echo "updated existing PR: ${PR}"
+            gh pr edit "${PR}" --title "pin ${NAME} ${TAG}"
+            gh pr comment "${PR}" --body "pin updated by cascade run — seed \`${SEED}\`; branch force-updated to the node's newest attested release (${TAG}), superseding the previous pin on this PR"
+          else
+            PR=$(gh pr create \
+              --base main --head "pin/${NAME}" \
+              --title "pin ${NAME} ${TAG}" \
+              --body "Cascade: \`${SEED}\` — tracking issue #${ISSUE}
+
+          Attestation-verified pin produced by \`xpcascade.cmake\` MODE=pin.")
+            echo "created PR: ${PR}"
+          fi
+          gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || echo "label 'cascade' not found; skipping"
+          gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
