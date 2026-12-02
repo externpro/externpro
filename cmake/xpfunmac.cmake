@@ -2007,6 +2007,35 @@ function(ipProDepsEnd)
   # [xpro]deps.json
   ipDepsJsonStubNodes()
   ipDepsJsonWrite()
+  ipDepsMismatchWarn()
+endfunction()
+
+function(ipDepsMismatchWarn)
+  # unfinished business: mismatches on a cascade/<seed> branch are the managed
+  # in-flight state; on any other ref (main, tags, detached HEAD) they mean
+  # work is outstanding — surface them at configure time
+  if(NOT DEFINED depsMismatchCount OR depsMismatchCount EQUAL 0)
+    return()
+  endif()
+  if(DEFINED P_REPO_NAME)
+    set(_mmd ${CMAKE_SOURCE_DIR})
+  else()
+    set(_mmd ${xpThisDir})
+  endif()
+  execute_process(
+    COMMAND git -C "${_mmd}" symbolic-ref -q --short HEAD
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _br ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+  if(NOT _rc EQUAL 0)
+    set(_br "(detached)")
+  endif()
+  if(NOT _br MATCHES "^cascade/")
+    message(WARNING
+      "${depsMismatchCount} dependency pin/manifest mismatch(es) on ref '${_br}' — "
+      "unfinished cascade business; see README 'Dependency version mismatches' "
+      "or mismatch=true edges in deps.json"
+      )
+  endif()
 endfunction()
 
 function(ipDepsJsonStubNodes)
