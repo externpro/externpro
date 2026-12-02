@@ -4,6 +4,10 @@ inputs:
   submodule_path:
     description: Path to externpro submodule.
     required: true
+  submodule_ref:
+    description: externpro ref dependency-artifact commits push to; plumb the caller's target_ref — must be a branch on origin (tags/SHAs are refused).
+    required: false
+    default: 'main'
   build_container:
     description: Build container name (suffix in bldimg-<arch>-<build_container>:latest).
     required: true
@@ -344,7 +348,7 @@ runs:
         git -C "$SUBMODULE_PATH" commit -m "dependency updates" -- $SUBMODULE_DEP_FILES
         echo "submodule_dependency_commit=true" >> "$GITHUB_OUTPUT"
         echo "✓ committed dependency artifacts in submodule"
-        PUSH_TARGET=main
+        PUSH_TARGET="${{ inputs.submodule_ref }}"
         SUBMODULE_PUSH_TOKEN="${{ inputs.automation_token }}"
         SUBMODULE_PUSH_TOKEN=$(printf '%s' "${SUBMODULE_PUSH_TOKEN}" | tr -d '\r\n' | xargs)
         if [ -z "${SUBMODULE_PUSH_TOKEN}" ]; then
@@ -354,17 +358,13 @@ runs:
         echo "automation_token is set (length=${#SUBMODULE_PUSH_TOKEN})"
         git -C "$SUBMODULE_PATH" config --unset-all http.https://github.com/.extraheader || true
         git -C "$SUBMODULE_PATH" remote set-url origin "https://x-access-token:${SUBMODULE_PUSH_TOKEN}@github.com/externpro/externpro.git"
-        case "$PUSH_TARGET" in
-          main)
-            echo "Pushing submodule commit to origin/main"
-            git -C "$SUBMODULE_PATH" -c http.extraheader= push origin HEAD:refs/heads/main
-            echo "submodule_dependency_push_ref=main" >> "$GITHUB_OUTPUT"
-            ;;
-          automation|*)
-            SUB_BRANCH="xpupdate-deps-${{ github.run_id }}-${{ github.run_attempt }}"
-            echo "submodule_dependency_branch=$SUB_BRANCH" >> "$GITHUB_OUTPUT"
-            echo "Pushing submodule commit to origin as branch '$SUB_BRANCH'"
-            git -C "$SUBMODULE_PATH" -c http.extraheader= push origin HEAD:refs/heads/"$SUB_BRANCH"
-            echo "submodule_dependency_push_ref=$SUB_BRANCH" >> "$GITHUB_OUTPUT"
-            ;;
-        esac
+        # only push to a ref that is a branch on origin — derived from the
+        # caller's target_ref (submodule checkouts are typically detached
+        # HEAD); a tag or SHA must never silently land on main
+        if ! git -C "$SUBMODULE_PATH" ls-remote --exit-code --heads origin "refs/heads/${PUSH_TARGET}" >/dev/null 2>&1; then
+          echo "Error: submodule_ref '${PUSH_TARGET}' is not a branch on externpro/externpro — refusing to push dependency artifacts" >&2
+          exit 1
+        fi
+        echo "Pushing submodule commit to origin/${PUSH_TARGET}"
+        git -C "$SUBMODULE_PATH" -c http.extraheader= push origin "HEAD:refs/heads/${PUSH_TARGET}"
+        echo "submodule_dependency_push_ref=${PUSH_TARGET}" >> "$GITHUB_OUTPUT"

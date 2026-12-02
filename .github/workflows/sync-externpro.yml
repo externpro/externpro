@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: false
+      release_tag:
+        description: 'Apply the release:tag label to the sync PR (merge triggers tagging, release builds, and draft release notes)'
+        required: false
+        type: boolean
+        default: false
     secrets:
       automation_token:
         description: 'Optional token used for automation (push/PR/labels; may need workflow permission when updating workflows). If not set, uses GITHUB_TOKEN.'
@@ -311,6 +316,7 @@ jobs:
         uses: ./.externpro/.github/actions/externpro-deps-configure
         with:
           submodule_path: ${{ steps.migrate.outputs.submodule_path }}
+          submodule_ref: ${{ inputs.target_ref }}
           build_container: ${{ env.XPRO_BUILD_CONTAINER }}
           automation_token: ${{ secrets.automation_token }}
       -
@@ -603,6 +609,9 @@ jobs:
           echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
           "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "dependencies" >/dev/null 2>&1 || echo "Label 'dependencies' not found; skipping"
           "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "xpsync" >/dev/null 2>&1 || echo "Label 'xpsync' not found; skipping"
+          if [ "${{ inputs.release_tag }}" = "true" ]; then
+            "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "release:tag" >/dev/null 2>&1 || echo "Label 'release:tag' not found; skipping"
+          fi
       -
         name: Close superseded PRs
         if: steps.pr_needed.outputs.pr_needed == 'true'

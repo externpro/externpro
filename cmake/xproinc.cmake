@@ -32,6 +32,10 @@ if(idx EQUAL -1)
   list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
 endif()
 include(pros) # projects/dependencies externpro provides by default (xp_<project>)
+# transient pin layer maintained by the cascade coordinator on cascade/<seed>
+# branches (cmake/pros-cascade.cmake); absent on main -> OPTIONAL is a no-op.
+# included before per-repo overrides so self-managed xp_<pkg> pins still win
+include(pros-cascade OPTIONAL)
 macro(externpro_provide_dependency method depName)
   if(${method} STREQUAL "FIND_PACKAGE")
     xpFindPkg(PKGS ${depName})
