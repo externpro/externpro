@@ -332,11 +332,9 @@ runs:
         git -C "$SUBMODULE_PATH" diff --name-status -- $SUBMODULE_DEP_FILES 2>/dev/null || true
         echo "--- submodule dependency files before"
         (cd "$SUBMODULE_PATH" && ls -la $SUBMODULE_DEP_FILES 2>/dev/null) || true
-        if git -C "$SUBMODULE_PATH" diff --quiet -- $SUBMODULE_DEP_FILES 2>/dev/null && git -C "$SUBMODULE_PATH" diff --cached --quiet -- $SUBMODULE_DEP_FILES 2>/dev/null; then
-          echo "No submodule dependency artifact changes detected"
-          echo "submodule_dependency_commit=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
+        # stage before checking: git diff ignores untracked files, so a
+        # newly-added artifact (e.g. deps.json) must be added first for the
+        # staged-diff check to see it
         git -C "$SUBMODULE_PATH" add -- $SUBMODULE_DEP_FILES || true
         if git -C "$SUBMODULE_PATH" diff --cached --quiet -- $SUBMODULE_DEP_FILES; then
           echo "No submodule dependency artifact changes staged"
