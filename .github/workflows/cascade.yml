@@ -127,8 +127,14 @@ jobs:
           name = sys.argv[1]
           pin = open('pin.txt').read().rstrip() + '\n'
           src = open('cmake/pros.cmake').read()
-          new, n = re.subn(r'set\(xp_%s\b[^)]*\)' % re.escape(name), pin.rstrip(), src)
-          if n == 0:
+          # pros.cmake may carry several set(xp_<node>) blocks — the extra
+          # ones are local-override templates (DIST_DIR/XPRO_PATH); the last
+          # set() wins, so only that one is the pin to replace
+          matches = list(re.finditer(r'set\(xp_%s\b[^)]*\)' % re.escape(name), src))
+          if matches:
+              m = matches[-1]
+              new = src[:m.start()] + pin.rstrip() + src[m.end():]
+          else:
               new = src.rstrip() + '\n\n' + pin
           open('cmake/pros.cmake', 'w').write(new)
           PY
