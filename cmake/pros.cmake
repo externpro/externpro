@@ -140,8 +140,8 @@ set(xp_nodeng
   XPRO_PATH /bpvol/workspace/nodeng/_bld-Linux/nodeng-v22.19.0.2-2-g2e296c8-gcc13-Linux-arm64-xpro.tar.xz
   )
 # last xp_nodeng set is used
-set(xp_nodeng REPO github.com/externpro/nodeng TAG xpv24.13.0.6
-  MANIFEST_HASH SHA256=8fd6cfc5bf0dd9e7f0c10d2a5c673bdd613e99b768622442eea1661b0ca52ab6
+set(xp_nodeng REPO github.com/externpro/nodeng TAG xpv24.13.0.7
+  MANIFEST_HASH SHA256=08d2ff320150696199e1d58f8ac028352f8ce63f28611547fbb1a2d1f34793fa
   )
 # TRICKY: nodexp, openssl versions coordinated
 set(xp_nodexp REPO github.com/externpro/nodexp TAG xpv22.19.0.5
