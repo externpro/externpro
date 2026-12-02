@@ -5,6 +5,17 @@ permissions:
   packages: write
 on:
   workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'externpro ref to sync to (branch or tag)'
+        required: false
+        type: string
+        default: 'main'
+      release_tag:
+        description: 'Apply the release:tag label to the sync PR'
+        required: false
+        type: boolean
+        default: false
   push:
     branches: ["xpsync"]
   schedule:
@@ -72,4 +83,6 @@ jobs:
     uses: externpro/externpro/.github/workflows/sync-externpro.yml@main
     secrets:
       automation_token: ${{ secrets.XPRO_TOKEN }}
-    with: {}
+    with:
+      target_ref: ${{ inputs.target_ref || 'main' }}
+      release_tag: ${{ inputs.release_tag || false }}
