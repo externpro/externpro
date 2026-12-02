@@ -13,11 +13,11 @@ inputs:
   dependency_files:
     description: Repo-level dependency artifact files to stage after configure (space-separated).
     required: false
-    default: 'xprodeps.md xprodeps.svg'
+    default: 'xprodeps.md xprodeps.svg xprodeps.json'
   submodule_dependency_files:
     description: Submodule dependency artifact files to track/commit (space-separated, relative to submodule root).
     required: false
-    default: 'cmake/README.md cmake/deps.svg'
+    default: 'cmake/README.md cmake/deps.svg cmake/deps.json'
 outputs:
   dependency_updated:
     description: Whether any repo-level dependency_files were staged.
