@@ -147,9 +147,14 @@ jobs:
           git add cmake/pros.cmake
           # pros: style per convention — "from github/<org>" off the pin's REPO
           FROM=$(echo "${{ steps.pin.outputs.repo }}" | sed 's|\.com/\([^/]*\)/.*|/\1|')
-          git commit -m "pros: ${NAME} ${TAG} from ${FROM}" \
-            -m "Cascade: ${SEED}" \
-            -m "Resolves #${ISSUE}"
+          cat >commitmsg.txt <<EOF
+          pros: ${NAME} ${TAG} from ${FROM}
+
+          - Cascade: ${SEED}
+          - Release: https://${{ steps.pin.outputs.repo }}/releases/tag/${TAG}
+          - Resolves https://github.com/${GITHUB_REPOSITORY}/issues/${ISSUE}
+          EOF
+          git commit -F commitmsg.txt
           git push --force-with-lease origin "pin/${NAME}"
           echo "changed=true" >> "$GITHUB_OUTPUT"
       -
