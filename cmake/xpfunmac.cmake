@@ -2048,6 +2048,7 @@ function(ipDepsJsonWrite)
   list(REMOVE_DUPLICATES depsJsonEdges)
   list(JOIN depsJsonNodes ",\n    " _dj_nodes)
   list(JOIN depsJsonEdges ",\n    " _dj_edges)
+  ipDepsJsonAliases(_dj_aliases)
   if(NOT DEFINED xpdepsJson)
     set(xpdepsJson ${CMAKE_CURRENT_BINARY_DIR}/xprodeps.json)
   endif()
@@ -2056,6 +2057,7 @@ function(ipDepsJsonWrite)
     "  \"format_version\": 1,\n"
     "  \"catalog\": ${_dj_cat},\n"
     "  \"pins_sha256\": \"${depsJsonPinsSha}\",\n"
+    "  \"aliases\": ${_dj_aliases},\n"
     "  \"nodes\": {\n    ${_dj_nodes}\n  },\n"
     "  \"edges\": [\n    ${_dj_edges}\n  ]\n"
     "}\n"
@@ -2244,6 +2246,28 @@ function(ipDepsJsonCatalog _out _dir)
     endif()
   endif()
   set(${_out} "${_repo}" PARENT_SCOPE)
+endfunction()
+
+function(ipDepsJsonAliases _out)
+  # find_package-style name -> pkg map so consumers resolve seed names without
+  # the catalog: every ap_<name> var in scope whose value is a defined xp_<pkg>
+  # pin; emitted as a top-level "aliases" object
+  get_cmake_property(_av VARIABLES)
+  list(FILTER _av INCLUDE REGEX "^ap_")
+  list(SORT _av)
+  set(_al "{")
+  set(_sep "")
+  foreach(_v ${_av})
+    if(DEFINED xp_${${_v}})
+      string(REGEX REPLACE "^ap_" "" _an "${_v}")
+      ipJsonOptionalString(_anq _an)
+      ipJsonOptionalString(_avq ${_v})
+      string(APPEND _al "${_sep}${_anq}: ${_avq}")
+      set(_sep ", ")
+    endif()
+  endforeach()
+  string(APPEND _al "}")
+  set(${_out} "${_al}" PARENT_SCOPE)
 endfunction()
 
 function(ipJsonParseDeps _out_deps _json _deps_field pkg)
