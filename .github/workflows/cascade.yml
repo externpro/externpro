@@ -648,6 +648,18 @@ jobs:
             echo "closed tracking issue #${NUM}"
           fi
       -
+        name: Dispatch buildpro xpsync — regen deps artifacts
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          # post-fold: buildpro's xpsync bumps .externpro to this merge,
+          # regenerates deps.json/README/deps.svg on main, and opens the
+          # sync PR that runs buildpro's tests against the new pins
+          [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — run buildpro xpsync manually to regen deps.json"; exit 0; }
+          GH_TOKEN="${PTOKEN}" gh workflow run xpsync.yml -R "${GITHUB_REPOSITORY%%/*}/buildpro" \
+            && echo "dispatched xpsync on ${GITHUB_REPOSITORY%%/*}/buildpro"
+      -
         name: Set project Status to Done
         if: steps.foldinfo.outputs.num != ''
         env:
