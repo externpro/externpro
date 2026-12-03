@@ -604,22 +604,24 @@ jobs:
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
+          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          ISSUETXT="its tracking issue"
+          [ -z "${NUM}" ] || ISSUETXT="its tracking issue https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}"
           PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
           if [ -z "${PR}" ]; then
             PR=$(gh pr create \
               --base main --head "cascade/${SEED}" \
               --title "fold ${SEED}" \
-              --body "Folds the completed wavefront of \`cascade/${SEED}\` into \`cmake/pros.cmake\`.
+              --body "Folds the completed wavefront of the \`cascade/${SEED}\` branch into the \`cmake/pros.cmake\` file.
 
           **Merge with a merge commit, not squash** — the \`pros-cascade:\` pin commits are the wavefront's provenance and keep dependents' \`.externpro\` gitlinks reachable; squashing orphans them.
 
-          Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes its tracking issue, and re-dispatches any queued seeds.")
+          Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes ${ISSUETXT}, and re-dispatches any queued seeds.")
             echo "created PR: ${PR}"
           else
             echo "updated existing PR: ${PR}"
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || true
-          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           [ -z "${NUM}" ] || gh issue comment "${NUM}" --body "fold PR opened: ${PR} — merging deletes \`cascade/${SEED}\` and drains queued seeds"
 
   folded:
