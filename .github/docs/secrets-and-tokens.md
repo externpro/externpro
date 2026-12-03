@@ -26,7 +26,7 @@ Create a fine-grained personal access token (PAT). Repository-scoped access is r
 
 If you prefer, you can use this pre-filled template link (you will still need to choose a resource owner and repository access):
 
-https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20PRs%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write&organization_projects=write
+https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20PRs%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write&actions=write&organization_projects=write&target_name=externpro
 
 1. Go to GitHub settings:
 
@@ -49,6 +49,7 @@ https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOK
      - **Contents**: Read and write
      - **Pull requests**: Read and write
      - **Workflows**: Read and write
+     - **Actions**: Read and write — needed for `cascade` to `workflow_dispatch` `xpsync` on dependent repos
 
    - **Organization permissions** (only when **Resource owner** is an org):
 
@@ -214,6 +215,6 @@ or export `GHCR_TOKEN` in the environment, or refresh the `gh` CLI token with `g
 
 | Token | Type | Required for | Permissions | When needed |
 | --- | --- | --- | --- | --- |
-| `XPRO_TOKEN` | Fine-grained PAT | Workflow automation (commits, PRs, tags) | Contents, Pull requests, Workflows; org Projects when resource owner is an org | `xpsync`, `xptag` workflows; `cascade` org-project adds |
+| `XPRO_TOKEN` | Fine-grained PAT | Workflow automation (commits, PRs, tags) | Contents, Pull requests, Workflows, Actions; org Projects when resource owner is an org | `xpsync`, `xptag` workflows; `cascade` dispatches + org-project adds |
 | `GHCR_TOKEN` | Classic PAT | GHCR push retry on permission errors | `read:packages`, `write:packages` | Optional: orphaned package scenarios |
 | `github.token` | Built-in | Default GHCR authentication | From workflow permissions | Normal GHCR operations |
