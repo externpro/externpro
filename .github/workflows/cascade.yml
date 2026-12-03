@@ -73,21 +73,57 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           rm -rf .xpcascade-pin
       -
+        name: Resolve cascade anchor
+        id: anchor
+        run: |
+          set -euo pipefail
+          REPO="${{ steps.pin.outputs.repo }}"
+          REPO=${REPO#github.com/}
+          TAG="${{ steps.pin.outputs.tag }}"
+          NAME="${{ steps.pin.outputs.name }}"
+          BODY=$(gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.body // ""' 2>/dev/null || true)
+          ANCHOR=$(echo "${BODY}" | sed -n 's/^Cascade: \([^ ]*\).*/\1/p' | head -1)
+          if [ -n "${ANCHOR}" ]; then
+            echo "release carries cascade marker — anchoring to seed '${ANCHOR}'"
+            ANCHOR_NAME="${ANCHOR%-xpv*}"
+            echo "has_marker=true" >> "$GITHUB_OUTPUT"
+          else
+            ANCHOR="${NAME}-${TAG}"
+            ANCHOR_NAME="${NAME}"
+            echo "has_marker=false" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "anchor=${ANCHOR}"
+            echo "anchor_name=${ANCHOR_NAME}"
+          } >> "$GITHUB_OUTPUT"
+      -
         name: Compute affected set (xpcascade build-order)
         id: order
         run: |
           set -euo pipefail
-          cmake -P cmake/xpcascade.cmake "-DSEED=${{ steps.pin.outputs.name }}" > bo.json 2>/dev/null
+          cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${{ steps.anchor.outputs.anchor_name }}" > bo.json 2>/dev/null
           cat bo.json
           actionable=$(python3 -c "import json; print(sum(len(l) for l in json.load(open('bo.json'))['levels']))")
           echo "actionable=${actionable}" >> "$GITHUB_OUTPUT"
           echo "affected (actionable) dependents: ${actionable}"
       -
-        name: Wavefront guard
-        if: steps.order.outputs.actionable != '0'
+        name: Serialize — queue behind an active cascade
+        id: queue
+        if: steps.anchor.outputs.has_marker == 'false'
         run: |
-          echo "::error::affected set ${{ steps.order.outputs.actionable }} > 0 — wavefront path not yet implemented (cascade/<seed> branches are a later slice of issue 363)"
-          exit 1
+          set -euo pipefail
+          ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          git fetch origin >/dev/null
+          FOREIGN=$(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||' | grep -v "^${ANCHOR}$" | head -1 || true)
+          if [ -n "${FOREIGN}" ]; then
+            echo "::notice::cascade/${FOREIGN} is active — ${ANCHOR} queues; the drain recompute picks it up after fold/abort"
+            {
+              echo "queued=true"
+              echo "foreign=${FOREIGN}"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "no foreign active cascade — proceeding"
+          fi
       -
         name: Ensure labels exist
         run: |
@@ -97,12 +133,12 @@ jobs:
         id: issue
         run: |
           set -euo pipefail
-          NAME="${{ steps.pin.outputs.name }}"
-          URL=$(gh issue list --state open --search "\"cascade: ${NAME}\" in:title" --json url --jq '.[0].url // empty')
+          ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          URL=$(gh issue list --state open --search "\"cascade: ${ANCHOR}\" in:title" --json url --jq '.[0].url // empty')
           if [ -z "${URL}" ]; then
             URL=$(gh issue create \
-              --title "cascade: ${NAME}" \
-              --body "Tracking issue for the cascade seeded by \`${{ steps.seed.outputs.seed }}\`.")
+              --title "cascade: ${ANCHOR}" \
+              --body "Tracking issue for the cascade seeded by \`${{ steps.seed.outputs.seed }}\` — branch \`cascade/${ANCHOR}\`.")
             echo "created tracking issue ${URL}"
           else
             echo "reusing tracking issue ${URL}"
@@ -135,9 +171,177 @@ jobs:
                 || echo "::warning::project add failed — token may lack project scope"
             fi
           fi
+          if [ "${{ steps.queue.outputs.queued }}" = "true" ]; then
+            gh issue comment "${NUM}" --body "queued behind active \`cascade/${{ steps.queue.outputs.foreign }}\` — the drain recompute drives this seed after fold/abort (Q17)"
+          fi
+      -
+        name: Apply pin to pros-cascade.cmake on cascade/<seed>
+        id: applycascade
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        run: |
+          set -euo pipefail
+          ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          NAME="${{ steps.pin.outputs.name }}"
+          TAG="${{ steps.pin.outputs.tag }}"
+          ISSUE="${{ steps.issue.outputs.num }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin
+          if git ls-remote --exit-code --heads origin "cascade/${ANCHOR}" >/dev/null 2>&1; then
+            git checkout -B "cascade/${ANCHOR}" "origin/cascade/${ANCHOR}"
+          else
+            git checkout -B "cascade/${ANCHOR}" origin/main
+            printf '# transient cascade pins — maintained by the cascade coordinator on\n# cascade/<seed> branches; folded into pros.cmake at fold time\n' > cmake/pros-cascade.cmake
+          fi
+          python3 - "$NAME" <<'PY'
+          import re, sys
+          name = sys.argv[1]
+          pin = open('pin.txt').read().rstrip() + '\n'
+          src = open('cmake/pros-cascade.cmake').read()
+          matches = list(re.finditer(r'set\(xp_%s\b[^)]*\)' % re.escape(name), src))
+          if matches:
+              m = matches[-1]
+              new = src[:m.start()] + pin.rstrip() + src[m.end():]
+          else:
+              new = src.rstrip() + '\n\n' + pin
+          open('cmake/pros-cascade.cmake', 'w').write(new)
+          PY
+          if git diff --quiet; then
+            echo "pin already in pros-cascade.cmake"
+            exit 0
+          fi
+          git diff cmake/pros-cascade.cmake
+          git add cmake/pros-cascade.cmake
+          cat >commitmsg.txt <<EOF
+          pros-cascade: ${NAME} ${TAG}
+
+          - Cascade: ${ANCHOR}
+          - Release: https://${{ steps.pin.outputs.repo }}/releases/tag/${TAG}
+          - Tracking: https://github.com/${GITHUB_REPOSITORY}/issues/${ISSUE}
+          EOF
+          git commit -F commitmsg.txt
+          git push origin "cascade/${ANCHOR}"
+      -
+        name: Dispatch ready dependents
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN }}
+        run: |
+          set -euo pipefail
+          ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
+          ISSUE="${{ steps.issue.outputs.num }}"
+          git fetch origin >/dev/null
+          python3 - "$ANCHOR" "$ANCHOR_NAME" <<'PY' > ready.txt
+          import json, re, subprocess, sys
+          anchor, anchor_name = sys.argv[1], sys.argv[2]
+          bo = json.load(open('bo.json'))
+          affected = [n for lvl in bo['levels'] for n in lvl]
+          nodes = json.load(open('cmake/deps.json'))['nodes']
+          r = subprocess.run(['git', 'show', 'origin/cascade/%s:cmake/pros-cascade.cmake' % anchor],
+                             capture_output=True, text=True)
+          pinned = set(re.findall(r'set\(xp_([^\s)]+)', r.stdout))
+          pros = subprocess.run(['git', 'show', 'origin/main:cmake/pros.cmake'],
+                                capture_output=True, text=True).stdout
+          repos = dict(re.findall(r'set\(xp_([^\s)]+)\s+REPO\s+github\.com/([^\s)]+)', pros))
+          # a dependent is ready when every affected dep (incl. the seed) is pinned
+          sel = set(affected) | {anchor_name}
+          for d in affected:
+              if d in pinned:
+                  continue
+              if set(nodes.get(d, {}).get('deps', [])) & sel <= pinned:
+                  print('%s %s' % (d, repos.get(d, '')))
+          PY
+          cat ready.txt
+          if [ -z "${PTOKEN:-}" ]; then
+            echo "::warning::secrets.XPRO_TOKEN not set — cannot dispatch dependent syncs"
+            exit 0
+          fi
+          DISPATCHED=""
+          while read -r node repo; do
+            [ -n "${node}" ] || continue
+            if [ -z "${repo}" ]; then
+              echo "::warning::no REPO found for ${node} — skipping dispatch"
+              continue
+            fi
+            OPEN=$(GH_TOKEN="${PTOKEN}" gh pr list -R "${repo}" --head xpsyncWorkflow --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
+            if [ -n "${OPEN}" ]; then
+              echo "${node}: sync PR #${OPEN} already open — skipping dispatch"
+              continue
+            fi
+            GH_TOKEN="${PTOKEN}" gh workflow run xpsync.yml -R "${repo}" -f "target_ref=cascade/${ANCHOR}" -f release_tag=true \
+              && { echo "dispatched xpsync on ${repo} (target_ref=cascade/${ANCHOR}, release_tag=true)"; DISPATCHED="${DISPATCHED} ${node}(${repo})"; }
+          done < ready.txt
+          [ -z "${DISPATCHED}" ] || gh issue comment "${ISSUE}" --body "dispatched dependent syncs:${DISPATCHED} (target_ref=\`cascade/${ANCHOR}\`)"
+      -
+        name: Auto-publish dependent drafts
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN }}
+        run: |
+          set -euo pipefail
+          ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          ISSUEURL="https://github.com/${GITHUB_REPOSITORY}/issues/${{ steps.issue.outputs.num }}"
+          [ -n "${PTOKEN:-}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — cannot publish drafts"; exit 0; }
+          while read -r node repo; do
+            [ -n "${node}" ] && [ -n "${repo}" ] || continue
+            DRAFT=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases?per_page=10" --jq '[.[] | select(.draft)][0].tag_name // empty' 2>/dev/null || true)
+            [ -n "${DRAFT}" ] || continue
+            BODY=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases/tags/${DRAFT}" --jq '.body // ""' 2>/dev/null || true)
+            if echo "${BODY}" | grep -q "^Cascade:"; then
+              echo "${repo}: ${DRAFT} already marked — publishing as prerelease"
+              GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false --prerelease
+            else
+              NOTES=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases/generate-notes" -f "tag_name=${DRAFT}" --jq '.body // ""' 2>/dev/null || true)
+              {
+                [ -z "${NOTES}" ] || printf '%s\n\n' "${NOTES}"
+                printf '%s\n\nCascade: %s — tracking: %s\n' "${BODY}" "${ANCHOR}" "${ISSUEURL}"
+              } > relbody.txt
+              GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false --prerelease --notes-file relbody.txt
+            fi \
+              && echo "published ${repo}@${DRAFT} as --prerelease"
+          done < ready.txt
+      -
+        name: Wavefront status — re-render tracking issue
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        run: |
+          set -euo pipefail
+          ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          touch ready.txt
+          python3 - "$ANCHOR" "${{ steps.seed.outputs.seed }}" <<'PY' > wavefront.md
+          import json, re, subprocess, sys
+          anchor, seed = sys.argv[1], sys.argv[2]
+          bo = json.load(open('bo.json'))
+          r = subprocess.run(['git', 'show', 'origin/cascade/%s:cmake/pros-cascade.cmake' % anchor],
+                             capture_output=True, text=True)
+          pinned = set(re.findall(r'set\(xp_([^\s)]+)', r.stdout))
+          dispatched = set(l.split()[0] for l in open('ready.txt') if l.split())
+          out = ['Tracking issue for the cascade seeded by `%s` — branch `cascade/%s`.' % (seed, anchor),
+                 '', '### wavefront']
+          done = True
+          for lvl in bo['levels']:
+              for n in lvl:
+                  if n in pinned:
+                      st, icon = 'pinned', '✅'
+                  elif n in dispatched:
+                      st, icon, done = 'dispatched', '🚀', False
+                  else:
+                      st, icon, done = 'pending', '⏳', False
+                  out.append('- %s `%s` — %s' % (icon, n, st))
+          ext = bo.get('external') or []
+          if ext:
+              out += ['', '### external (report-only)']
+              out += ['- `%s` — %s' % (e['name'], e.get('repo', '')) for e in ext]
+          if done:
+              out += ['', '**wavefront complete** — fold to main not yet implemented (later slice)']
+          print('\n'.join(out))
+          PY
+          cat wavefront.md
+          gh issue edit "${{ steps.issue.outputs.num }}" --body-file wavefront.md
       -
         name: Apply pin to pros.cmake on pin/<node>
         id: apply
+        if: steps.order.outputs.actionable == '0' && steps.queue.outputs.queued != 'true'
         run: |
           set -euo pipefail
           NAME="${{ steps.pin.outputs.name }}"
