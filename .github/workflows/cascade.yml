@@ -81,20 +81,44 @@ jobs:
           REPO=${REPO#github.com/}
           TAG="${{ steps.pin.outputs.tag }}"
           NAME="${{ steps.pin.outputs.name }}"
-          BODY=$(gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.body // ""' 2>/dev/null || true)
-          ANCHOR=$(echo "${BODY}" | sed -n 's/^Cascade: \([^ ]*\).*/\1/p' | head -1)
-          if [ -n "${ANCHOR}" ]; then
-            echo "release carries cascade marker — anchoring to seed '${ANCHOR}'"
-            ANCHOR_NAME="${ANCHOR%-xpv*}"
-            echo "has_marker=true" >> "$GITHUB_OUTPUT"
-          else
-            ANCHOR="${NAME}-${TAG}"
-            ANCHOR_NAME="${NAME}"
-            echo "has_marker=false" >> "$GITHUB_OUTPUT"
+          REL=$(gh api "repos/${REPO}/releases/tags/${TAG}" 2>/dev/null || echo '{}')
+          DRAFT=$(echo "${REL}" | jq -r '.draft // false')
+          # membership test: the tagged commit's .externpro gitlink records
+          # the ref the repo synced to — a commit on a cascade/<seed> branch
+          # means this release was provably built against cascade pins;
+          # a gitlink on main means a new seed (also catches an in-flight
+          # node's unrelated release, which must NOT be absorbed)
+          ANCHOR="${NAME}-${TAG}"
+          ANCHOR_NAME="${NAME}"
+          MEMBER=false
+          GITLINK=$(gh api "repos/${REPO}/contents/.externpro?ref=${TAG}" --jq '.sha // empty' 2>/dev/null || true)
+          git fetch origin >/dev/null
+          if [ -n "${GITLINK}" ]; then
+            for B in $(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||'); do
+              # member iff the gitlink is on the branch but NOT on main —
+              # branches fork from main, so every main commit is otherwise
+              # a trivial ancestor and every release would test member
+              if git merge-base --is-ancestor "${GITLINK}" "origin/cascade/${B}" 2>/dev/null \
+                 && ! git merge-base --is-ancestor "${GITLINK}" origin/main 2>/dev/null; then
+                ANCHOR="${B}"
+                ANCHOR_NAME="${B%-xpv*}"
+                MEMBER=true
+                echo ".externpro gitlink ${GITLINK:0:12} is on cascade/${B} — anchoring as member"
+                break
+              fi
+            done
+          fi
+          [ "${MEMBER}" = "true" ] || echo "gitlink not on any cascade/* branch — new seed '${ANCHOR}'"
+          SKIP=false
+          if [ "${DRAFT}" = "true" ] && [ "${MEMBER}" = "false" ]; then
+            echo "::notice::draft release, not a cascade member — skipping until published"
+            SKIP=true
           fi
           {
             echo "anchor=${ANCHOR}"
             echo "anchor_name=${ANCHOR_NAME}"
+            echo "member=${MEMBER}"
+            echo "skip=${SKIP}"
           } >> "$GITHUB_OUTPUT"
       -
         name: Compute affected set (xpcascade build-order)
@@ -109,7 +133,7 @@ jobs:
       -
         name: Serialize — queue behind an active cascade
         id: queue
-        if: steps.anchor.outputs.has_marker == 'false'
+        if: steps.anchor.outputs.member == 'false' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -131,6 +155,7 @@ jobs:
       -
         name: Find or create tracking issue
         id: issue
+        if: steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -172,12 +197,12 @@ jobs:
             fi
           fi
           if [ "${{ steps.queue.outputs.queued }}" = "true" ]; then
-            gh issue comment "${NUM}" --body "queued behind active \`cascade/${{ steps.queue.outputs.foreign }}\` — the drain recompute drives this seed after fold/abort (Q17)"
+            gh issue comment "${NUM}" --body "queued behind active \`cascade/${{ steps.queue.outputs.foreign }}\` — the drain recompute drives this seed after fold/abort"
           fi
       -
         name: Apply pin to pros-cascade.cmake on cascade/<seed>
         id: applycascade
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -225,7 +250,7 @@ jobs:
           git push origin "cascade/${ANCHOR}"
       -
         name: Dispatch ready dependents
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN }}
         run: |
@@ -279,35 +304,35 @@ jobs:
           [ -z "${DISPATCHED}" ] || gh issue comment "${ISSUE}" --body "dispatched dependent syncs:${DISPATCHED} (target_ref=\`cascade/${ANCHOR}\`)"
       -
         name: Auto-publish dependent drafts
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN }}
         run: |
           set -euo pipefail
-          ANCHOR="${{ steps.anchor.outputs.anchor }}"
-          ISSUEURL="https://github.com/${GITHUB_REPOSITORY}/issues/${{ steps.issue.outputs.num }}"
           [ -n "${PTOKEN:-}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — cannot publish drafts"; exit 0; }
+          # the invocation's own release: a member's draft is the wavefront
+          # advancing — publish it; its publish event re-invokes and the
+          # gitlink membership test re-anchors it to the same cascade
+          REPO="${{ steps.pin.outputs.repo }}"; REPO=${REPO#github.com/}
+          TAG="${{ steps.pin.outputs.tag }}"
+          SELF_DRAFT=$(GH_TOKEN="${PTOKEN}" gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.draft' 2>/dev/null || echo false)
+          if [ "${{ steps.anchor.outputs.member }}" = "true" ] && [ "${SELF_DRAFT}" = "true" ]; then
+            GH_TOKEN="${PTOKEN}" gh release edit "${TAG}" -R "${REPO}" --draft=false \
+              && echo "published member draft ${REPO}@${TAG}"
+          fi
+          # publish any ready dependents' drafts (repos not yet on the
+          # publish-immediately release pipeline)
+          touch ready.txt
           while read -r node repo; do
             [ -n "${node}" ] && [ -n "${repo}" ] || continue
             DRAFT=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases?per_page=10" --jq '[.[] | select(.draft)][0].tag_name // empty' 2>/dev/null || true)
             [ -n "${DRAFT}" ] || continue
-            BODY=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases/tags/${DRAFT}" --jq '.body // ""' 2>/dev/null || true)
-            if echo "${BODY}" | grep -q "^Cascade:"; then
-              echo "${repo}: ${DRAFT} already marked — publishing as prerelease"
-              GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false --prerelease
-            else
-              NOTES=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases/generate-notes" -f "tag_name=${DRAFT}" --jq '.body // ""' 2>/dev/null || true)
-              {
-                [ -z "${NOTES}" ] || printf '%s\n\n' "${NOTES}"
-                printf '%s\n\nCascade: %s — tracking: %s\n' "${BODY}" "${ANCHOR}" "${ISSUEURL}"
-              } > relbody.txt
-              GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false --prerelease --notes-file relbody.txt
-            fi \
-              && echo "published ${repo}@${DRAFT} as --prerelease"
+            GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false \
+              && echo "published ${repo}@${DRAFT}"
           done < ready.txt
       -
         name: Wavefront status — re-render tracking issue
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -345,7 +370,7 @@ jobs:
       -
         name: Apply pin to pros.cmake on pin/<node>
         id: apply
-        if: steps.order.outputs.actionable == '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable == '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           NAME="${{ steps.pin.outputs.name }}"
