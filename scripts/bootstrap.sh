@@ -207,7 +207,7 @@ check_xpro_token() {
     print_info "XPRO_TOKEN is required for xpSync workflow to work properly"
 
     # Provide the pre-filled PAT template URL
-    local pat_url="https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20PRs%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write"
+    local pat_url="https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20PRs%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write&organization_projects=write"
 
     echo
     print_info "To set up XPRO_TOKEN:"
