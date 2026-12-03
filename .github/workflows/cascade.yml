@@ -195,9 +195,26 @@ jobs:
             if [ -z "${PID}" ]; then
               echo "::warning::could not add to project 'externpro${YY}' — gh output: $(head -3 proj.err | tr '\n' ' ')"
             else
-              GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' \
-                -f p="${PID}" -f c="${IID}" >/dev/null 2>&1 && echo "project: externpro${YY}" \
-                || echo "::warning::project add failed — token may lack project scope"
+              ITEM=$(GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' \
+                -f p="${PID}" -f c="${IID}" --jq '.data.addProjectV2ItemById.item.id // empty' 2>/dev/null || true)
+              if [ -z "${ITEM}" ]; then
+                echo "::warning::project add failed — token may lack project scope"
+              else
+                echo "project: externpro${YY}"
+                # set the item's Status to In Progress
+                GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($p:ID!){node(id:$p){...on ProjectV2{field(name:"Status"){...on ProjectV2SingleSelectField{id options{id name}}}}}}' \
+                  -f p="${PID}" >statusfield.json 2>/dev/null || true
+                FID=$(jq -r '.data.node.field.id // empty' statusfield.json)
+                OID=$(jq -r '.data.node.field.options[]? | select(.name | ascii_downcase == "in progress") | .id' statusfield.json | head -1)
+                if [ -z "${FID}" ] || [ -z "${OID}" ]; then
+                  echo "::warning::Status field or 'In progress' option not found on externpro${YY}"
+                else
+                  GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' \
+                    -f p="${PID}" -f i="${ITEM}" -f f="${FID}" -f o="${OID}" >/dev/null 2>&1 \
+                    && echo "project status: In progress" \
+                    || echo "::warning::could not set project Status"
+                fi
+              fi
             fi
           fi
           if [ "${{ steps.queue.outputs.queued }}" = "true" ]; then
