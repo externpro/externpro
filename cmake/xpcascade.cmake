@@ -318,9 +318,9 @@ function(cjPin)
   set(_repo "${cjN_${cjSeed}_REPO}")
   string(REGEX REPLACE "^github\\.com/" "" _rr "${_repo}") # org/repo for gh -R
   string(REGEX REPLACE ".*/" "" _pkgname "${_repo}")
-  # latest-release check (Q19): newest *published* release — drafts excluded,
-  # prereleases included (a mid-cascade prerelease still supersedes an older
-  # final; releases/latest would wrongly regress it)
+  # latest-release check: newest *published* release — drafts excluded,
+  # prereleases included (a prerelease still supersedes an older final;
+  # releases/latest would wrongly regress it)
   cjGh(_latest api "repos/${_rr}/releases?per_page=10"
     --jq "[.[] | select(.draft==false)] | .[0].tag_name"
     )
