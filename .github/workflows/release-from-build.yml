@@ -289,6 +289,11 @@ jobs:
           # Use the hardcoded repository where this workflow is defined as the signer
           sed -i "s|{workflow_run_url}|${{ inputs.workflow_run_url }}|g" "$RELEASE_NOTES_FILE"
           sed -i "s|{signer_repo}|externpro/externpro|g" "$RELEASE_NOTES_FILE"
+          # "Generate release notes" content (merged PRs + contributors) —
+          # the same API the UI button calls — appended to the base body
+          generated=$(gh api "repos/${{ github.repository }}/releases/generate-notes" \
+            -f "tag_name=$tag" --jq '.body // ""' 2>/dev/null || true)
+          [ -z "$generated" ] || printf '\n%s\n' "$generated" >> "$RELEASE_NOTES_FILE"
           manifest_file="${{ steps.find_artifacts.outputs.manifest_file }}"
           if [ -n "$manifest_file" ] && [ -f "$manifest_file" ]; then
             manifest_hash=$(sha256sum "$manifest_file" | cut -d' ' -f1)
@@ -304,7 +309,9 @@ jobs:
           if [[ "$is_prerelease" == "true" ]]; then
             flags+=(--prerelease)
           fi
-          # Always create draft releases
+          # draft first: assets upload below, then a follow-up step
+          # publishes — so release.published only fires once the release
+          # is complete (listeners must not see a manifest-less release)
           flags+=(--draft)
           # Create the release using the file for notes
           echo "Creating release for tag: $tag"
@@ -365,6 +372,22 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      -
+        name: Publish release
+        env:
+          # XPRO_TOKEN (a PAT), not GITHUB_TOKEN: events caused by
+          # GITHUB_TOKEN do not trigger workflow runs — the xpcascade
+          # listener and any other release.published consumers would
+          # never fire
+          GH_TOKEN: ${{ secrets.XPRO_TOKEN || secrets.GITHUB_TOKEN }}
+          XPRO_TOKEN_SET: ${{ secrets.XPRO_TOKEN != '' }}
+        run: |
+          tag="${{ steps.find_artifacts.outputs.tag }}"
+          if [ "${XPRO_TOKEN_SET}" != "true" ]; then
+            echo "::warning::XPRO_TOKEN not set — publishing with GITHUB_TOKEN, whose events do not trigger workflow runs (release.published listeners will not fire)"
+          fi
+          echo "Publishing release: $tag"
+          gh release edit "$tag" --draft=false
       -
         name: List release assets
         run: |

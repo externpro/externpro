@@ -10,20 +10,27 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: 'seed node name@tag (e.g. libsodium@xpv2.0.1.4); find_package-style aliases ok'
-        required: true
+        description: 'seed pkg@tag (e.g. fmt@xpv12.1.0.6)'
+        required: false
+        type: string
+      fold:
+        description: 'fold an active cascade (e.g. fmt-xpv12.1.0.6 or fmt@xpv12.1.0.6)'
+        required: false
         type: string
       abort:
-        description: 'fold-the-prefix abort of the named cascade (not yet implemented)'
+        description: 'abort the named cascade (not yet implemented)'
         required: false
         type: boolean
         default: false
   repository_dispatch:
     types: [cascade-seed]
+  pull_request:
+    types: [closed]
 concurrency:
   group: cascade
 jobs:
   coordinate:
+    if: github.event_name != 'pull_request' && (github.event_name == 'repository_dispatch' || inputs.fold == '')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -81,20 +88,44 @@ jobs:
           REPO=${REPO#github.com/}
           TAG="${{ steps.pin.outputs.tag }}"
           NAME="${{ steps.pin.outputs.name }}"
-          BODY=$(gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.body // ""' 2>/dev/null || true)
-          ANCHOR=$(echo "${BODY}" | sed -n 's/^Cascade: \([^ ]*\).*/\1/p' | head -1)
-          if [ -n "${ANCHOR}" ]; then
-            echo "release carries cascade marker — anchoring to seed '${ANCHOR}'"
-            ANCHOR_NAME="${ANCHOR%-xpv*}"
-            echo "has_marker=true" >> "$GITHUB_OUTPUT"
-          else
-            ANCHOR="${NAME}-${TAG}"
-            ANCHOR_NAME="${NAME}"
-            echo "has_marker=false" >> "$GITHUB_OUTPUT"
+          REL=$(gh api "repos/${REPO}/releases/tags/${TAG}" 2>/dev/null || echo '{}')
+          DRAFT=$(echo "${REL}" | jq -r '.draft // false')
+          # membership test: the tagged commit's .externpro gitlink records
+          # the ref the repo synced to — a commit on a cascade/<seed> branch
+          # means this release was provably built against cascade pins;
+          # a gitlink on main means a new seed (also catches an in-flight
+          # pkg's unrelated release, which must NOT be absorbed)
+          ANCHOR="${NAME}-${TAG}"
+          ANCHOR_NAME="${NAME}"
+          MEMBER=false
+          GITLINK=$(gh api "repos/${REPO}/contents/.externpro?ref=${TAG}" --jq '.sha // empty' 2>/dev/null || true)
+          git fetch origin >/dev/null
+          if [ -n "${GITLINK}" ]; then
+            for B in $(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||'); do
+              # member iff the gitlink is on the branch but NOT on main —
+              # branches fork from main, so every main commit is otherwise
+              # a trivial ancestor and every release would test member
+              if git merge-base --is-ancestor "${GITLINK}" "origin/cascade/${B}" 2>/dev/null \
+                 && ! git merge-base --is-ancestor "${GITLINK}" origin/main 2>/dev/null; then
+                ANCHOR="${B}"
+                ANCHOR_NAME="${B%-xpv*}"
+                MEMBER=true
+                echo ".externpro gitlink ${GITLINK:0:12} is on cascade/${B} — anchoring as member"
+                break
+              fi
+            done
+          fi
+          [ "${MEMBER}" = "true" ] || echo "gitlink not on any cascade/* branch — new seed '${ANCHOR}'"
+          SKIP=false
+          if [ "${DRAFT}" = "true" ] && [ "${MEMBER}" = "false" ]; then
+            echo "::notice::draft release, not a cascade member — skipping until published"
+            SKIP=true
           fi
           {
             echo "anchor=${ANCHOR}"
             echo "anchor_name=${ANCHOR_NAME}"
+            echo "member=${MEMBER}"
+            echo "skip=${SKIP}"
           } >> "$GITHUB_OUTPUT"
       -
         name: Compute affected set (xpcascade build-order)
@@ -109,7 +140,7 @@ jobs:
       -
         name: Serialize — queue behind an active cascade
         id: queue
-        if: steps.anchor.outputs.has_marker == 'false'
+        if: steps.anchor.outputs.member == 'false' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -131,14 +162,19 @@ jobs:
       -
         name: Find or create tracking issue
         id: issue
+        if: steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
+          # the cascade's seed is the anchor (name-tag) — for member
+          # invocations the input seed is a dependent, not the seeder
+          SEEDDISP="${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}"
           URL=$(gh issue list --state open --search "\"cascade: ${ANCHOR}\" in:title" --json url --jq '.[0].url // empty')
           if [ -z "${URL}" ]; then
             URL=$(gh issue create \
               --title "cascade: ${ANCHOR}" \
-              --body "Tracking issue for the cascade seeded by \`${{ steps.seed.outputs.seed }}\` — branch \`cascade/${ANCHOR}\`.")
+              --body "Tracking issue for the cascade seeded by \`${SEEDDISP}\` — branch \`cascade/${ANCHOR}\`.")
             echo "created tracking issue ${URL}"
           else
             echo "reusing tracking issue ${URL}"
@@ -166,18 +202,35 @@ jobs:
             if [ -z "${PID}" ]; then
               echo "::warning::could not add to project 'externpro${YY}' — gh output: $(head -3 proj.err | tr '\n' ' ')"
             else
-              GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' \
-                -f p="${PID}" -f c="${IID}" >/dev/null 2>&1 && echo "project: externpro${YY}" \
-                || echo "::warning::project add failed — token may lack project scope"
+              ITEM=$(GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' \
+                -f p="${PID}" -f c="${IID}" --jq '.data.addProjectV2ItemById.item.id // empty' 2>/dev/null || true)
+              if [ -z "${ITEM}" ]; then
+                echo "::warning::project add failed — token may lack project scope"
+              else
+                echo "project: externpro${YY}"
+                # set the item's Status to In Progress
+                GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($p:ID!){node(id:$p){...on ProjectV2{field(name:"Status"){...on ProjectV2SingleSelectField{id options{id name}}}}}}' \
+                  -f p="${PID}" >statusfield.json 2>/dev/null || true
+                FID=$(jq -r '.data.node.field.id // empty' statusfield.json)
+                OID=$(jq -r '.data.node.field.options[]? | select(.name | ascii_downcase == "in progress") | .id' statusfield.json | head -1)
+                if [ -z "${FID}" ] || [ -z "${OID}" ]; then
+                  echo "::warning::Status field or 'In Progress' option not found on externpro${YY}"
+                else
+                  GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' \
+                    -f p="${PID}" -f i="${ITEM}" -f f="${FID}" -f o="${OID}" >/dev/null 2>&1 \
+                    && echo "project status: In Progress" \
+                    || echo "::warning::could not set project Status"
+                fi
+              fi
             fi
           fi
           if [ "${{ steps.queue.outputs.queued }}" = "true" ]; then
-            gh issue comment "${NUM}" --body "queued behind active \`cascade/${{ steps.queue.outputs.foreign }}\` — the drain recompute drives this seed after fold/abort (Q17)"
+            gh issue comment "${NUM}" --body "queued behind active \`cascade/${{ steps.queue.outputs.foreign }}\` — the drain recompute drives this seed after fold/abort"
           fi
       -
         name: Apply pin to pros-cascade.cmake on cascade/<seed>
         id: applycascade
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -225,7 +278,7 @@ jobs:
           git push origin "cascade/${ANCHOR}"
       -
         name: Dispatch ready dependents
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN }}
         run: |
@@ -262,57 +315,58 @@ jobs:
             exit 0
           fi
           DISPATCHED=""
-          while read -r node repo; do
-            [ -n "${node}" ] || continue
+          while read -r pkg repo; do
+            [ -n "${pkg}" ] || continue
             if [ -z "${repo}" ]; then
-              echo "::warning::no REPO found for ${node} — skipping dispatch"
+              echo "::warning::no REPO found for ${pkg} — skipping dispatch"
               continue
             fi
             OPEN=$(GH_TOKEN="${PTOKEN}" gh pr list -R "${repo}" --head xpsyncWorkflow --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
             if [ -n "${OPEN}" ]; then
-              echo "${node}: sync PR #${OPEN} already open — skipping dispatch"
+              echo "${pkg}: sync PR #${OPEN} already open — skipping dispatch"
               continue
             fi
             GH_TOKEN="${PTOKEN}" gh workflow run xpsync.yml -R "${repo}" -f "target_ref=cascade/${ANCHOR}" -f release_tag=true \
-              && { echo "dispatched xpsync on ${repo} (target_ref=cascade/${ANCHOR}, release_tag=true)"; DISPATCHED="${DISPATCHED} ${node}(${repo})"; }
+              && { echo "dispatched xpsync on ${repo} (target_ref=cascade/${ANCHOR}, release_tag=true)"; DISPATCHED="${DISPATCHED} ${pkg}(${repo})"; }
           done < ready.txt
           [ -z "${DISPATCHED}" ] || gh issue comment "${ISSUE}" --body "dispatched dependent syncs:${DISPATCHED} (target_ref=\`cascade/${ANCHOR}\`)"
       -
         name: Auto-publish dependent drafts
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN }}
         run: |
           set -euo pipefail
-          ANCHOR="${{ steps.anchor.outputs.anchor }}"
-          ISSUEURL="https://github.com/${GITHUB_REPOSITORY}/issues/${{ steps.issue.outputs.num }}"
           [ -n "${PTOKEN:-}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — cannot publish drafts"; exit 0; }
-          while read -r node repo; do
-            [ -n "${node}" ] && [ -n "${repo}" ] || continue
+          # the invocation's own release: a member's draft is the wavefront
+          # advancing — publish it; its publish event re-invokes and the
+          # gitlink membership test re-anchors it to the same cascade
+          REPO="${{ steps.pin.outputs.repo }}"; REPO=${REPO#github.com/}
+          TAG="${{ steps.pin.outputs.tag }}"
+          SELF_DRAFT=$(GH_TOKEN="${PTOKEN}" gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.draft' 2>/dev/null || echo false)
+          if [ "${{ steps.anchor.outputs.member }}" = "true" ] && [ "${SELF_DRAFT}" = "true" ]; then
+            GH_TOKEN="${PTOKEN}" gh release edit "${TAG}" -R "${REPO}" --draft=false \
+              && echo "published member draft ${REPO}@${TAG}"
+          fi
+          # publish any ready dependents' drafts (repos not yet on the
+          # publish-immediately release pipeline)
+          touch ready.txt
+          while read -r pkg repo; do
+            [ -n "${pkg}" ] && [ -n "${repo}" ] || continue
             DRAFT=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases?per_page=10" --jq '[.[] | select(.draft)][0].tag_name // empty' 2>/dev/null || true)
             [ -n "${DRAFT}" ] || continue
-            BODY=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases/tags/${DRAFT}" --jq '.body // ""' 2>/dev/null || true)
-            if echo "${BODY}" | grep -q "^Cascade:"; then
-              echo "${repo}: ${DRAFT} already marked — publishing as prerelease"
-              GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false --prerelease
-            else
-              NOTES=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases/generate-notes" -f "tag_name=${DRAFT}" --jq '.body // ""' 2>/dev/null || true)
-              {
-                [ -z "${NOTES}" ] || printf '%s\n\n' "${NOTES}"
-                printf '%s\n\nCascade: %s — tracking: %s\n' "${BODY}" "${ANCHOR}" "${ISSUEURL}"
-              } > relbody.txt
-              GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false --prerelease --notes-file relbody.txt
-            fi \
-              && echo "published ${repo}@${DRAFT} as --prerelease"
+            GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false \
+              && echo "published ${repo}@${DRAFT}"
           done < ready.txt
       -
         name: Wavefront status — re-render tracking issue
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
           touch ready.txt
-          python3 - "$ANCHOR" "${{ steps.seed.outputs.seed }}" <<'PY' > wavefront.md
+          python3 - "$ANCHOR" "${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}" <<'PY' > wavefront.md
           import json, re, subprocess, sys
           anchor, seed = sys.argv[1], sys.argv[2]
           bo = json.load(open('bo.json'))
@@ -337,15 +391,15 @@ jobs:
               out += ['', '### external (report-only)']
               out += ['- `%s` — %s' % (e['name'], e.get('repo', '')) for e in ext]
           if done:
-              out += ['', '**wavefront complete** — fold to main not yet implemented (later slice)']
+              out += ['', '**wavefront complete** — fold to main via `gh workflow run cascade.yml -f fold=%s`' % anchor]
           print('\n'.join(out))
           PY
           cat wavefront.md
           gh issue edit "${{ steps.issue.outputs.num }}" --body-file wavefront.md
       -
-        name: Apply pin to pros.cmake on pin/<node>
+        name: Apply pin to pros.cmake on pin/<pkg>
         id: apply
-        if: steps.order.outputs.actionable == '0' && steps.queue.outputs.queued != 'true'
+        if: steps.order.outputs.actionable == '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           NAME="${{ steps.pin.outputs.name }}"
@@ -361,7 +415,7 @@ jobs:
           name = sys.argv[1]
           pin = open('pin.txt').read().rstrip() + '\n'
           src = open('cmake/pros.cmake').read()
-          # pros.cmake may carry several set(xp_<node>) blocks — the extra
+          # pros.cmake may carry several set(xp_<pkg>) blocks — the extra
           # ones are local-override templates (DIST_DIR/XPRO_PATH); the last
           # set() wins, so only that one is the pin to replace
           matches = list(re.finditer(r'set\(xp_%s\b[^)]*\)' % re.escape(name), src))
@@ -419,7 +473,7 @@ jobs:
           if [ -n "${PR}" ]; then
             echo "updated existing PR: ${PR}"
             gh pr edit "${PR}" --title "pin ${NAME} ${TAG}"
-            gh pr comment "${PR}" --body "pin updated by cascade run — seed \`${SEED}\`; branch force-updated to the node's newest attested release (${TAG}), superseding the previous pin on this PR"
+            gh pr comment "${PR}" --body "pin updated by cascade run — seed \`${SEED}\`; branch force-updated to the pkg's newest attested release (${TAG}), superseding the previous pin on this PR"
           else
             PR=$(gh pr create \
               --base main --head "pin/${NAME}" \
@@ -431,3 +485,220 @@ jobs:
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || echo "label 'cascade' not found; skipping"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
+
+  fold:
+    if: github.event_name == 'workflow_dispatch' && inputs.fold != ''
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Resolve fold seed + verify branch
+        id: foldseed
+        run: |
+          set -euo pipefail
+          [ -z "${{ inputs.seed }}" ] || { echo "Error: pass fold OR seed, not both" >&2; exit 1; }
+          IN="${{ inputs.fold }}"
+          case "${IN}" in
+            *@*) SEED="${IN/@/-}" ;;   # name@tag → anchor
+            *)   SEED="${IN}" ;;       # already name-tag
+          esac
+          ANCHOR_NAME="${SEED%-xpv*}"
+          TAG="${SEED#${ANCHOR_NAME}-}"
+          if [ "${ANCHOR_NAME}" = "${SEED}" ] || [ "${TAG}" = "${SEED}" ]; then
+            echo "Error: fold must be <name>-<tag> or <name>@<tag> (e.g. fmt-xpv12.1.0.6), got '${IN}'" >&2
+            exit 1
+          fi
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/cascade/${SEED}" >/dev/null 2>&1; then
+            echo "Error: no active cascade/${SEED} branch — nothing to fold (leaf cascades fold via their pin PR)" >&2
+            exit 1
+          fi
+          {
+            echo "seed=${SEED}"
+            echo "anchor_name=${ANCHOR_NAME}"
+          } >> "$GITHUB_OUTPUT"
+          echo "folding cascade/${SEED} (seed pkg ${ANCHOR_NAME})"
+      -
+        name: Checkout externpro
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      -
+        name: Verify wavefront complete + extract pins
+        run: |
+          set -euo pipefail
+          SEED="${{ steps.foldseed.outputs.seed }}"
+          ANCHOR_NAME="${{ steps.foldseed.outputs.anchor_name }}"
+          git fetch origin "cascade/${SEED}"
+          git show "origin/cascade/${SEED}:cmake/pros-cascade.cmake" > pc.txt
+          cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${ANCHOR_NAME}" > bo.json 2>/dev/null
+          python3 - "$ANCHOR_NAME" <<'PY'
+          import json, re, sys
+          anchor_name = sys.argv[1]
+          bo = json.load(open('bo.json'))
+          expected = {anchor_name} | {n for lvl in bo['levels'] for n in lvl}
+          pinned = set(re.findall(r'set\(xp_([^\s)]+)', open('pc.txt').read()))
+          missing = expected - pinned
+          if missing:
+              print('Error: wavefront incomplete — refusing to fold; unpinned: %s'
+                    % ', '.join(sorted(missing)), file=sys.stderr)
+              sys.exit(1)
+          print('wavefront complete — folding pins: %s' % ', '.join(sorted(pinned)))
+          PY
+      -
+        name: Fold pros-cascade pins into pros.cmake on cascade/<seed>
+        id: applyfold
+        run: |
+          set -euo pipefail
+          SEED="${{ steps.foldseed.outputs.seed }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin
+          # the cascade branch IS the fold PR head — merging it lands the
+          # per-pin pros-cascade: commits on main (provenance) and keeps
+          # dependents' .externpro gitlinks reachable after the branch is
+          # deleted
+          git checkout -B "cascade/${SEED}" "origin/cascade/${SEED}"
+          if ! git merge origin/main --no-edit; then
+            git merge --abort
+            echo "::error::main moved since the cascade forked and now conflicts — resolve cascade/${SEED} by hand or re-run the wavefront"
+            exit 1
+          fi
+          python3 <<'PY'
+          import re
+          src = open('cmake/pros.cmake').read()
+          for pin in re.findall(r'set\(xp_[^\s)]+\b[^)]*\)', open('pc.txt').read()):
+              name = re.match(r'set\(xp_([^\s)]+)', pin).group(1)
+              matches = list(re.finditer(r'set\(xp_%s\b[^)]*\)' % re.escape(name), src))
+              if matches:
+                  m = matches[-1]   # last set() wins — that one is the pin
+                  src = src[:m.start()] + pin + src[m.end():]
+              else:
+                  src = src.rstrip() + '\n\n' + pin + '\n'
+          open('cmake/pros.cmake', 'w').write(src)
+          PY
+          git rm -q cmake/pros-cascade.cmake
+          git add cmake/pros.cmake
+          if git diff --cached --quiet origin/main; then
+            echo "pins already on main — nothing to fold"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --cached cmake/pros.cmake
+          {
+            echo "pros: fold ${SEED}"
+            echo ""
+            sed -n 's/set(xp_\([^ ]*\) REPO \([^ ]*\) TAG \([^ )]*\).*/- https:\/\/\2\/releases\/tag\/\3/p' pc.txt
+            echo ""
+            echo "- Cascade: ${SEED}"
+          } > commitmsg.txt
+          # Tracking:, not Resolves — an auto-closed issue would slip past
+          # the folded job's close+Status update
+          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          [ -z "${NUM}" ] || echo "- Tracking: https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}" >> commitmsg.txt
+          git commit -F commitmsg.txt
+          git push origin "cascade/${SEED}"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      -
+        name: Open or update fold PR
+        if: steps.applyfold.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          SEED="${{ steps.foldseed.outputs.seed }}"
+          PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
+          if [ -z "${PR}" ]; then
+            PR=$(gh pr create \
+              --base main --head "cascade/${SEED}" \
+              --title "fold ${SEED}" \
+              --body "Folds the completed wavefront of \`cascade/${SEED}\` into \`cmake/pros.cmake\`.
+
+          **Merge with a merge commit, not squash** — the \`pros-cascade:\` pin commits are the wavefront's provenance and keep dependents' \`.externpro\` gitlinks reachable; squashing orphans them.
+
+          Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes its tracking issue, and re-dispatches any queued seeds.")
+            echo "created PR: ${PR}"
+          else
+            echo "updated existing PR: ${PR}"
+          fi
+          gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || true
+          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          [ -z "${NUM}" ] || gh issue comment "${NUM}" --body "fold PR opened: ${PR} — merging deletes \`cascade/${SEED}\` and drains queued seeds"
+
+  folded:
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'cascade/')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Delete cascade branch + close tracking issue
+        id: foldinfo
+        run: |
+          set -euo pipefail
+          SEED="${{ github.event.pull_request.head.ref }}"; SEED="${SEED#cascade/}"
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/cascade/${SEED}" \
+            && echo "deleted cascade/${SEED}" \
+            || echo "::warning::could not delete cascade/${SEED} (already gone?)"
+          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          {
+            echo "seed=${SEED}"
+            echo "num=${NUM}"
+          } >> "$GITHUB_OUTPUT"
+          if [ -n "${NUM}" ]; then
+            gh issue close "${NUM}" --comment "folded to main via ${{ github.event.pull_request.html_url }} — \`cascade/${SEED}\` deleted"
+            echo "closed tracking issue #${NUM}"
+          fi
+      -
+        name: Set project Status to Done
+        if: steps.foldinfo.outputs.num != ''
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — skipping Status update"; exit 0; }
+          NUM="${{ steps.foldinfo.outputs.num }}"
+          YY=$(date -u +%y)
+          IID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${NUM}" --jq .node_id)
+          PID=$(GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($o:String!){organization(login:$o){projectsV2(first:20){nodes{id title}}}}' \
+            -f o="${GITHUB_REPOSITORY%%/*}" --jq --arg t "externpro${YY}" '.data.organization.projectsV2.nodes[]? | select(.title==$t) | .id' 2>/dev/null | head -1)
+          [ -n "${PID}" ] || { echo "::warning::project externpro${YY} not found"; exit 0; }
+          GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($p:ID!){node(id:$p){...on ProjectV2{items(first:100){nodes{id content{...on Issue{id}}}} field(name:"Status"){...on ProjectV2SingleSelectField{id options{id name}}}}}}' \
+            -f p="${PID}" >pj.json 2>/dev/null || true
+          ITEM=$(jq -r --arg iid "${IID}" '.data.node.items.nodes[]? | select(.content.id==$iid) | .id' pj.json | head -1)
+          FID=$(jq -r '.data.node.field.id // empty' pj.json)
+          OID=$(jq -r '.data.node.field.options[]? | select(.name | ascii_downcase == "done") | .id' pj.json | head -1)
+          if [ -z "${ITEM}" ] || [ -z "${FID}" ] || [ -z "${OID}" ]; then
+            echo "::warning::could not resolve project item/Status/Done — skipping"
+          else
+            GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' \
+              -f p="${PID}" -f i="${ITEM}" -f f="${FID}" -f o="${OID}" >/dev/null 2>&1 \
+              && echo "project status: Done" \
+              || echo "::warning::could not set project Status"
+          fi
+      -
+        name: Drain queued seeds
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          SEED="${{ steps.foldinfo.outputs.seed }}"
+          # a queued seed re-queued behind a still-active cascade would just
+          # re-comment — only drain when no cascade/* branches remain
+          REFS=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/cascade" --jq '.[].ref' 2>/dev/null || true)
+          if [ -n "${REFS}" ]; then
+            echo "other cascade/* branches still active — queued seeds stay queued"
+            exit 0
+          fi
+          gh issue list --state open --search "cascade: in:title" --limit 20 \
+            --json number,title --jq '.[] | "\(.number)\t\(.title)"' > queued.txt
+          if [ ! -s queued.txt ]; then
+            echo "no queued seeds to drain"
+            exit 0
+          fi
+          cat queued.txt
+          [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — redispatch queued seeds manually"; exit 0; }
+          while IFS=$'\t' read -r num title; do
+            a="${title#cascade: }"            # name-tag
+            an="${a%-xpv*}"; tag="${a#${an}-}"
+            [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
+            GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
+              && gh issue comment "${num}" --body "drained after fold of \`cascade/${SEED}\` — re-dispatched" \
+              && echo "drained ${a} (issue #${num})"
+          done < queued.txt
