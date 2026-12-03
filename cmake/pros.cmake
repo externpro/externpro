@@ -130,8 +130,8 @@ set(xp_nasm REPO github.com/externpro/nasm TAG xpv2.14.02.5
 set(xp_nlohmann_json REPO github.com/externpro/nlohmann_json TAG xpv3.12.0.4
   MANIFEST_HASH SHA256=7a46b648034672eb3063b08d47c1c2ea92a6fabd0cb168984ae2b57191e8e136
   )
-set(xp_node-addon-api REPO github.com/externpro/node-addon-api TAG xpv8.5.0.5
-  MANIFEST_HASH SHA256=d2cd90621d98ee207fb04c7d3c8378ac285fe675bd65bdcd98c23e61c92a66f1
+set(xp_node-addon-api REPO github.com/externpro/node-addon-api TAG xpv8.5.0.6
+  MANIFEST_HASH SHA256=e8b618c18c54b1f6ac939c2d6f1fc2d7abe98a4f617a96afd5557418fae3b130
   )
 # override xp_nodeng with local dist directory
 set(xp_nodeng DIST_DIR /bpvol/workspace/nodeng/_bld-Linux/dist/)
@@ -144,8 +144,8 @@ set(xp_nodeng REPO github.com/externpro/nodeng TAG xpv24.13.0.8
   MANIFEST_HASH SHA256=8cbe3facf05cd7a794bd4248d82adef07c6e848b481d75b409801412527a2d63
   )
 # TRICKY: nodexp, openssl versions coordinated
-set(xp_nodexp REPO github.com/externpro/nodexp TAG xpv22.19.0.5
-  MANIFEST_HASH SHA256=39cb6f86ae5e0cb8a9b65b75d8a43056f2bca904a76a01eb2ac72d9674b0b344
+set(xp_nodexp REPO github.com/externpro/nodexp TAG xpv22.19.0.6
+  MANIFEST_HASH SHA256=862c5e80d43da6f647497d4e37e21992c28d87f84d7eda377df9d4e52eb4b4dd
   )
 set(xp_nvJPEG2000 REPO github.com/externpro/nvJPEG2000 TAG xpv0.10.0.1
   MANIFEST_HASH SHA256=b1440ce084d5d72804f8f66899a67b91fcdd699fb0ad62655d60f504382270fe
