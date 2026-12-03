@@ -11,6 +11,8 @@
 #                                 # instead of reading committed deps.json
 #     -DDEPS_JSON=<path>          # default: deps.json next to this script
 #
+#   run with no -D args for usage
+#
 # MODE=build-order prints {"levels": [[...]], "external": [...]} — actionable
 #   nodes level-ordered by longest path from the seed, plus in-graph
 #   out-of-scope nodes (notification list; uncataloged deps land here too).
@@ -541,6 +543,24 @@ function(cjFreshDepsJson _out)
 endfunction()
 
 ######## entry point ########
+function(cjUsage)
+  execute_process(COMMAND ${CMAKE_COMMAND} -E echo
+    "xpcascade.cmake — `cmake -P` cascade tool (build-order | pin | status)\n\n"
+    "  cmake -P cmake/xpcascade.cmake -DMODE=<mode> -DSEED=<name>[@<tag>]\n\n"
+    "  MODE=build-order (default)  prints {\"levels\":[…],\"external\":[…]}\n"
+    "                    the seed's dependent wavefront, level-ordered;\n"
+    "                    requires -DSEED=<name>\n"
+    "  MODE=pin          prints the attestation-verified set(xp_<pkg> …)\n"
+    "                    catalog entry; requires -DSEED=<name>@<tag>\n"
+    "  MODE=status       cascade state for humans; omit SEED for a drain\n"
+    "                    view of all unfinished business\n\n"
+    "  -DORGS=org[;org…]     actionable-scope orgs (default: catalog's org)\n"
+    "  -DALLOWLIST=o/r[;…]   per-repo actionable exceptions\n"
+    "  -DFRESH=ON            re-resolve manifests instead of committed deps.json\n"
+    "  -DDEPS_JSON=<path>    default: deps.json next to this script\n"
+    )
+endfunction()
+
 function(cjMain)
   # `cmake -P <file> -DNAME=VALUE` doesn't define NAME — cmake stops option
   # processing at -P and hands the -D to the script as an arg; pick up trailing
@@ -548,6 +568,7 @@ function(cjMain)
   math(EXPR _alast "${CMAKE_ARGC} - 1")
   foreach(_i RANGE 0 ${_alast})
     if("${CMAKE_ARGV${_i}}" MATCHES "^-D([^=:]+)(:[^=]*)?=(.*)$")
+      set(cjHadArgs TRUE)
       set(_dname "${CMAKE_MATCH_1}") # next MATCHES would clobber CMAKE_MATCH_1
       set(${_dname} "${CMAKE_MATCH_3}")
       if(_dname MATCHES "^xp_")
@@ -555,6 +576,10 @@ function(cjMain)
       endif()
     endif()
   endforeach()
+  if(NOT cjHadArgs)
+    cjUsage()
+    return()
+  endif()
   if(NOT DEFINED MODE OR "${MODE}" STREQUAL "")
     set(MODE build-order)
   endif()
