@@ -108,7 +108,32 @@ jobs:
             echo "reusing tracking issue ${URL}"
           fi
           gh issue edit "${URL}" --add-label cascade >/dev/null 2>&1 || true
-          echo "num=${URL##*/}" >> "$GITHUB_OUTPUT"
+          NUM=${URL##*/}
+          echo "num=${NUM}" >> "$GITHUB_OUTPUT"
+          # milestone: lowest-numbered open NN.NN milestone still taking work
+          MS=$(gh api "repos/${GITHUB_REPOSITORY}/milestones?state=open" --jq \
+            '[.[] | .title | select(test("^[0-9]+\\.[0-9]+$")) | {t: ., k: (. | split(".") | map(tonumber))}] | sort_by(.k) | .[0].t // empty')
+          if [ -n "${MS}" ]; then
+            gh issue edit "${NUM}" --milestone "${MS}" && echo "milestone: ${MS}"
+          fi
+          # project externpro<yy>: GITHUB_TOKEN can't write org Projects v2,
+          # needs a PAT with project scope
+          YY=$(date -u +%y)
+          PTOKEN="${{ secrets.XPRO_TOKEN || '' }}"
+          if [ -z "${PTOKEN}" ]; then
+            echo "::warning::secrets.XPRO_TOKEN not set — skipping project add"
+          else
+            IID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${NUM}" --jq .node_id)
+            PID=$(GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($o:String!){organization(login:$o){projectsV2(first:20){nodes{id title}}}}' \
+              -f o="${GITHUB_REPOSITORY%%/*}" --jq --arg t "externpro${YY}" \
+              '.data.organization.projectsV2.nodes[] | select(.title==$t) | .id' 2>/dev/null | head -1)
+            if [ -z "${PID}" ]; then
+              echo "::warning::project 'externpro${YY}' not found or token lacks project scope — skipping"
+            else
+              GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' \
+                -f p="${PID}" -f c="${IID}" >/dev/null && echo "project: externpro${YY}"
+            fi
+          fi
       -
         name: Apply pin to pros.cmake on pin/<node>
         id: apply
