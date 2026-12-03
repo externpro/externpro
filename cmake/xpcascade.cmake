@@ -16,6 +16,9 @@
 # MODE=build-order prints {"levels": [[...]], "external": [...]} — actionable
 #   nodes level-ordered by longest path from the seed, plus in-graph
 #   out-of-scope nodes (notification list; uncataloged deps land here too).
+#   Omit SEED for the whole catalog: every node grouped by dep-depth from
+#   the graph roots — the "externpro changed, rebuild everything once"
+#   ordering (level 0 = nodes with no in-graph deps, build those first).
 # MODE=pin verifies the release's attestation and prints the
 #   set(xp_<pkg> REPO ... TAG ... MANIFEST_HASH SHA256=...) catalog entry.
 # MODE=status prints the cascade state for humans; omit SEED for a
@@ -230,18 +233,59 @@ function(cjLevels _seed _out_max)
   set(${_out_max} ${_max} PARENT_SCOPE)
 endfunction()
 
+# longest dep-chain from _node down to a graph root — a node with no
+# in-graph deps is depth 0. memoized DFS; cjSeen is path-local (same
+# trick as cjLevel — sibling branches don't see each other's visits)
+function(cjDepth _node _out)
+  if(DEFINED cjDp_${_node})
+    set(${_out} "${cjDp_${_node}}" PARENT_SCOPE)
+    return()
+  endif()
+  if("${_node}" IN_LIST cjSeen)
+    cjDie("dependency cycle detected at '${_node}'")
+  endif()
+  list(APPEND cjSeen "${_node}")
+  set(_best -1)
+  foreach(_d ${cjDeps_${_node}})
+    if("${_d}" IN_LIST cjNodes)
+      cjDepth(${_d} _l)
+      if(_l GREATER _best)
+        set(_best ${_l})
+      endif()
+    endif()
+  endforeach()
+  math(EXPR _lv "${_best} + 1")
+  set(cjDp_${_node} ${_lv} PARENT_SCOPE)
+  set(${_out} ${_lv} PARENT_SCOPE)
+endfunction()
+
 ######## MODE=build-order ########
 function(cjBuildOrder)
-  if(NOT "${cjSeed}" IN_LIST cjNodes)
-    cjDie("seed '${cjSeed}' is not a node in ${cjDepsJsonPath}")
+  if("${cjSeed}" STREQUAL "")
+    # whole-catalog order: every node at its dep-depth from the roots
+    set(cjAffected ${cjNodes})
+    set(_first 0)
+    set(_max 0)
+    foreach(_n ${cjNodes})
+      cjDepth(${_n} _l)
+      set(cjLv_${_n} ${_l})
+      if(_l GREATER _max)
+        set(_max ${_l})
+      endif()
+    endforeach()
+  else()
+    if(NOT "${cjSeed}" IN_LIST cjNodes)
+      cjDie("seed '${cjSeed}' is not a node in ${cjDepsJsonPath}")
+    endif()
+    cjAffectedSet(${cjSeed} cjAffected)
+    set(_first 1) # the seed itself is level 0 — excluded from output
+    cjLevels(${cjSeed} _max)
   endif()
-  cjAffectedSet(${cjSeed} cjAffected)
   set(cjAffected "${cjAffected}" PARENT_SCOPE)
-  cjLevels(${cjSeed} _max)
   # levels: actionable nodes grouped by level (sorted for determinism)
   set(_levels "")
-  if(_max GREATER 0)
-  foreach(_lv RANGE 1 ${_max})
+  if(_max GREATER_EQUAL _first)
+  foreach(_lv RANGE ${_first} ${_max})
     set(_grp)
     foreach(_n ${cjAffected})
       if("${cjLv_${_n}}" STREQUAL "${_lv}")
@@ -548,8 +592,9 @@ function(cjUsage)
     "xpcascade.cmake — `cmake -P` cascade tool (build-order | pin | status)\n\n"
     "  cmake -P cmake/xpcascade.cmake -DMODE=<mode> -DSEED=<name>[@<tag>]\n\n"
     "  MODE=build-order (default)  prints {\"levels\":[…],\"external\":[…]}\n"
-    "                    the seed's dependent wavefront, level-ordered;\n"
-    "                    requires -DSEED=<name>\n"
+    "     with -DSEED=<name>: the seed's dependent wavefront, level-ordered\n"
+    "     without SEED: whole-catalog order — every node at its dep-depth\n"
+    "     from the graph roots (the 'rebuild everything once' ordering)\n"
     "  MODE=pin          prints the attestation-verified set(xp_<pkg> …)\n"
     "                    catalog entry; requires -DSEED=<name>@<tag>\n"
     "  MODE=status       cascade state for humans; omit SEED for a drain\n"
