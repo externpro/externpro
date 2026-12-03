@@ -206,7 +206,9 @@ jobs:
               new = src.rstrip() + '\n\n' + pin
           open('cmake/pros-cascade.cmake', 'w').write(new)
           PY
-          if git diff --quiet; then
+          # status --porcelain, not diff --quiet: pros-cascade.cmake is
+          # untracked on first creation and plain diff would see no change
+          if [ -z "$(git status --porcelain -- cmake/pros-cascade.cmake)" ]; then
             echo "pin already in pros-cascade.cmake"
             exit 0
           fi
@@ -237,7 +239,9 @@ jobs:
           anchor, anchor_name = sys.argv[1], sys.argv[2]
           bo = json.load(open('bo.json'))
           affected = [n for lvl in bo['levels'] for n in lvl]
-          nodes = json.load(open('cmake/deps.json'))['nodes']
+          deps_of = {}
+          for e in json.load(open('cmake/deps.json'))['edges']:
+              deps_of.setdefault(e['dependent'], set()).add(e['dependency'])
           r = subprocess.run(['git', 'show', 'origin/cascade/%s:cmake/pros-cascade.cmake' % anchor],
                              capture_output=True, text=True)
           pinned = set(re.findall(r'set\(xp_([^\s)]+)', r.stdout))
@@ -249,7 +253,7 @@ jobs:
           for d in affected:
               if d in pinned:
                   continue
-              if set(nodes.get(d, {}).get('deps', [])) & sel <= pinned:
+              if deps_of.get(d, set()) & sel <= pinned:
                   print('%s %s' % (d, repos.get(d, '')))
           PY
           cat ready.txt
