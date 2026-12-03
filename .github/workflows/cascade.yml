@@ -593,7 +593,7 @@ jobs:
           } > commitmsg.txt
           # Tracking:, not Resolves — an auto-closed issue would slip past
           # the folded job's close+Status update
-          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           [ -z "${NUM}" ] || echo "- Tracking: https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}" >> commitmsg.txt
           git commit -F commitmsg.txt
           git push origin "cascade/${SEED}"
@@ -604,7 +604,7 @@ jobs:
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
-          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           ISSUETXT="its tracking issue"
           [ -z "${NUM}" ] || ISSUETXT="its tracking issue https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}"
           PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
@@ -638,13 +638,13 @@ jobs:
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/cascade/${SEED}" \
             && echo "deleted cascade/${SEED}" \
             || echo "::warning::could not delete cascade/${SEED} (already gone?)"
-          NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           {
             echo "seed=${SEED}"
             echo "num=${NUM}"
           } >> "$GITHUB_OUTPUT"
           if [ -n "${NUM}" ]; then
-            gh issue close "${NUM}" --comment "folded to main via ${{ github.event.pull_request.html_url }} — \`cascade/${SEED}\` deleted"
+            gh issue close -R "${GITHUB_REPOSITORY}" "${NUM}" --comment "folded to main via ${{ github.event.pull_request.html_url }} — \`cascade/${SEED}\` deleted"
             echo "closed tracking issue #${NUM}"
           fi
       -
@@ -688,7 +688,7 @@ jobs:
             echo "other cascade/* branches still active — queued seeds stay queued"
             exit 0
           fi
-          gh issue list --state open --search "cascade: in:title" --limit 20 \
+          gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "cascade: in:title" --limit 20 \
             --json number,title --jq '.[] | "\(.number)\t\(.title)"' > queued.txt
           if [ ! -s queued.txt ]; then
             echo "no queued seeds to drain"
@@ -701,6 +701,6 @@ jobs:
             an="${a%-xpv*}"; tag="${a#${an}-}"
             [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
             GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
-              && gh issue comment "${num}" --body "drained after fold of \`cascade/${SEED}\` — re-dispatched" \
+              && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained after fold of \`cascade/${SEED}\` — re-dispatched" \
               && echo "drained ${a} (issue #${num})"
           done < queued.txt
