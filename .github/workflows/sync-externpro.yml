@@ -508,6 +508,12 @@ jobs:
           else
             echo "Sync externpro configuration and files" >> "$BODY_FILE"
           fi
+          if [[ "${{ inputs.target_ref }}" == cascade/* ]]; then
+            CSEED="${{ inputs.target_ref }}"
+            CSEED="${CSEED#cascade/}"
+            echo >> "$BODY_FILE"
+            echo "Part of the \`${{ inputs.target_ref }}\` dependency cascade — [tracking issue](https://github.com/externpro/externpro/issues?q=is%3Aissue+label%3Acascade+${CSEED})" >> "$BODY_FILE"
+          fi
           # Changes section (logical order matching commits)
           {
             echo
@@ -611,6 +617,9 @@ jobs:
           "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "xpsync" >/dev/null 2>&1 || echo "Label 'xpsync' not found; skipping"
           if [ "${{ inputs.release_tag }}" = "true" ]; then
             "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "release:tag" >/dev/null 2>&1 || echo "Label 'release:tag' not found; skipping"
+          fi
+          if [[ "${{ inputs.target_ref }}" == cascade/* ]]; then
+            "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "cascade" >/dev/null 2>&1 || echo "Label 'cascade' not found; skipping"
           fi
       -
         name: Close superseded PRs
