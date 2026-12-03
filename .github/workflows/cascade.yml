@@ -159,11 +159,15 @@ jobs:
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
+          # the cascade's seed is the anchor (name-tag) — for member
+          # invocations the input seed is a dependent, not the seeder
+          SEEDDISP="${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}"
           URL=$(gh issue list --state open --search "\"cascade: ${ANCHOR}\" in:title" --json url --jq '.[0].url // empty')
           if [ -z "${URL}" ]; then
             URL=$(gh issue create \
               --title "cascade: ${ANCHOR}" \
-              --body "Tracking issue for the cascade seeded by \`${{ steps.seed.outputs.seed }}\` — branch \`cascade/${ANCHOR}\`.")
+              --body "Tracking issue for the cascade seeded by \`${SEEDDISP}\` — branch \`cascade/${ANCHOR}\`.")
             echo "created tracking issue ${URL}"
           else
             echo "reusing tracking issue ${URL}"
@@ -336,8 +340,9 @@ jobs:
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
           touch ready.txt
-          python3 - "$ANCHOR" "${{ steps.seed.outputs.seed }}" <<'PY' > wavefront.md
+          python3 - "$ANCHOR" "${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}" <<'PY' > wavefront.md
           import json, re, subprocess, sys
           anchor, seed = sys.argv[1], sys.argv[2]
           bo = json.load(open('bo.json'))
