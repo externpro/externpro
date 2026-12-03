@@ -256,7 +256,7 @@ jobs:
               m = matches[-1]
               new = src[:m.start()] + pin.rstrip() + src[m.end():]
           else:
-              new = src.rstrip() + '\n\n' + pin
+              new = src.rstrip() + '\n' + pin
           open('cmake/pros-cascade.cmake', 'w').write(new)
           PY
           # status --porcelain, not diff --quiet: pros-cascade.cmake is
@@ -423,7 +423,7 @@ jobs:
               m = matches[-1]
               new = src[:m.start()] + pin.rstrip() + src[m.end():]
           else:
-              new = src.rstrip() + '\n\n' + pin
+              new = src.rstrip() + '\n' + pin
           open('cmake/pros.cmake', 'w').write(new)
           PY
           if git diff --quiet; then
@@ -573,7 +573,7 @@ jobs:
                   m = matches[-1]   # last set() wins — that one is the pin
                   src = src[:m.start()] + pin + src[m.end():]
               else:
-                  src = src.rstrip() + '\n\n' + pin + '\n'
+                  src = src.rstrip() + '\n' + pin
           open('cmake/pros.cmake', 'w').write(src)
           PY
           git rm -q cmake/pros-cascade.cmake
