@@ -545,15 +545,24 @@ jobs:
           print('wavefront complete — folding pins: %s' % ', '.join(sorted(pinned)))
           PY
       -
-        name: Apply pins to pros.cmake on fold/<seed>
+        name: Fold pros-cascade pins into pros.cmake on cascade/<seed>
         id: applyfold
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout -B "fold/${SEED}" origin/main
+          git fetch origin
+          # the cascade branch IS the fold PR head — merging it lands the
+          # per-pin pros-cascade: commits on main (provenance) and keeps
+          # dependents' .externpro gitlinks reachable after the branch is
+          # deleted
+          git checkout -B "cascade/${SEED}" "origin/cascade/${SEED}"
+          if ! git merge origin/main --no-edit; then
+            git merge --abort
+            echo "::error::main moved since the cascade forked and now conflicts — resolve cascade/${SEED} by hand or re-run the wavefront"
+            exit 1
+          fi
           python3 <<'PY'
           import re
           src = open('cmake/pros.cmake').read()
@@ -567,17 +576,18 @@ jobs:
                   src = src.rstrip() + '\n\n' + pin + '\n'
           open('cmake/pros.cmake', 'w').write(src)
           PY
-          if git diff --quiet; then
+          git rm -q cmake/pros-cascade.cmake
+          git add cmake/pros.cmake
+          if git diff --cached --quiet origin/main; then
             echo "pins already on main — nothing to fold"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff cmake/pros.cmake
-          git add cmake/pros.cmake
+          git diff --cached cmake/pros.cmake
           {
             echo "pros: fold ${SEED}"
             echo ""
-            sed -n 's/set(xp_\([^ ]*\) REPO \([^ ]*\) TAG \([^ )]*\).*/- \1 \3 (\2)/p' pc.txt
+            sed -n 's/set(xp_\([^ ]*\) REPO \([^ ]*\) TAG \([^ )]*\).*/- https:\/\/\2\/releases\/tag\/\3/p' pc.txt
             echo ""
             echo "- Cascade: ${SEED}"
           } > commitmsg.txt
@@ -586,7 +596,7 @@ jobs:
           NUM=$(gh issue list --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           [ -z "${NUM}" ] || echo "- Tracking: https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}" >> commitmsg.txt
           git commit -F commitmsg.txt
-          git push origin "fold/${SEED}"
+          git push origin "cascade/${SEED}"
           echo "changed=true" >> "$GITHUB_OUTPUT"
       -
         name: Open or update fold PR
@@ -594,14 +604,16 @@ jobs:
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
-          PR=$(gh pr list --head "fold/${SEED}" --state open --json url --jq '.[0].url // empty')
+          PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
           if [ -z "${PR}" ]; then
             PR=$(gh pr create \
-              --base main --head "fold/${SEED}" \
+              --base main --head "cascade/${SEED}" \
               --title "fold ${SEED}" \
               --body "Folds the completed wavefront of \`cascade/${SEED}\` into \`cmake/pros.cmake\`.
 
-          Merging deletes \`cascade/${SEED}\`, closes its tracking issue, and re-dispatches any queued seeds.")
+          **Merge with a merge commit, not squash** — the \`pros-cascade:\` pin commits are the wavefront's provenance and keep dependents' \`.externpro\` gitlinks reachable; squashing orphans them.
+
+          Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes its tracking issue, and re-dispatches any queued seeds.")
             echo "created PR: ${PR}"
           else
             echo "updated existing PR: ${PR}"
@@ -611,7 +623,7 @@ jobs:
           [ -z "${NUM}" ] || gh issue comment "${NUM}" --body "fold PR opened: ${PR} — merging deletes \`cascade/${SEED}\` and drains queued seeds"
 
   folded:
-    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'fold/')
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'cascade/')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -620,7 +632,7 @@ jobs:
         id: foldinfo
         run: |
           set -euo pipefail
-          SEED="${{ github.event.pull_request.head.ref }}"; SEED="${SEED#fold/}"
+          SEED="${{ github.event.pull_request.head.ref }}"; SEED="${SEED#cascade/}"
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/cascade/${SEED}" \
             && echo "deleted cascade/${SEED}" \
             || echo "::warning::could not delete cascade/${SEED} (already gone?)"
