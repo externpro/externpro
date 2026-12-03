@@ -38,7 +38,7 @@ https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOK
 
 3. Select:
 
-   - **Resource owner**: your user or org
+   - **Resource owner**: your user or org (the template link pre-selects the repo owner via `target_name`)
    - **Repository access**: only select the target repository (recommended; least privilege)
      - If you manage many repositories and want a single org-level token/secret that works everywhere, you can choose **All repositories**. This is more convenient but increases the blast radius if the token is compromised.
 
