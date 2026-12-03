@@ -189,7 +189,7 @@ jobs:
           set -euo pipefail
           NAME="${{ steps.pin.outputs.name }}"
           ISSUE="${{ steps.issue.outputs.num }}"
-          if gh pr view "pin/${NAME}" --json url >/dev/null 2>&1; then
+          if [ -n "$(gh pr list --head "pin/${NAME}" --state open --json number --jq '.[0].number // empty')" ]; then
             echo "open pin/${NAME} PR exists — leaving issue #${ISSUE} open"
           else
             gh issue close "${ISSUE}" --comment "cascade run: pin already current and no open \`pin/${NAME}\` PR — no active cascade to track"
@@ -206,8 +206,8 @@ jobs:
           TAG="${{ steps.pin.outputs.tag }}"
           ISSUE="${{ steps.issue.outputs.num }}"
           SEED="${{ steps.seed.outputs.seed }}"
-          if gh pr view "pin/${NAME}" --json url --jq .url >/dev/null 2>&1; then
-            PR=$(gh pr view "pin/${NAME}" --json url --jq .url)
+          PR=$(gh pr list --head "pin/${NAME}" --state open --json url --jq '.[0].url // empty')
+          if [ -n "${PR}" ]; then
             echo "updated existing PR: ${PR}"
             gh pr edit "${PR}" --title "pin ${NAME} ${TAG}"
             gh pr comment "${PR}" --body "pin updated by cascade run — seed \`${SEED}\`; branch force-updated to the node's newest attested release (${TAG}), superseding the previous pin on this PR"
