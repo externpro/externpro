@@ -18,7 +18,12 @@ on:
         required: false
         type: string
       abort:
-        description: 'abort the named cascade (not yet implemented)'
+        description: 'abort the cascade named by seed — folds the completed prefix'
+        required: false
+        type: boolean
+        default: false
+      auto_merge:
+        description: 'enable auto-merge on generated PRs (repo var AUTO_MERGE also works)'
         required: false
         type: boolean
         default: false
@@ -26,11 +31,13 @@ on:
     types: [cascade-seed]
   pull_request:
     types: [closed]
+  schedule:
+    - cron: '23 */6 * * *'
 concurrency:
   group: cascade
 jobs:
   coordinate:
-    if: github.event_name != 'pull_request' && (github.event_name == 'repository_dispatch' || inputs.fold == '')
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -43,10 +50,6 @@ jobs:
             SEED="${{ github.event.client_payload.node }}@${{ github.event.client_payload.tag }}"
           else
             SEED="${{ inputs.seed }}"
-          fi
-          if [ "${{ inputs.abort || false }}" = "true" ]; then
-            echo "Error: abort is not yet implemented" >&2
-            exit 1
           fi
           if [[ ! "${SEED}" =~ ^[^@]+@[^@]+$ ]]; then
             echo "Error: seed must be <name>@<tag>, got '${SEED}'" >&2
@@ -226,6 +229,17 @@ jobs:
           fi
           if [ "${{ steps.queue.outputs.queued }}" = "true" ]; then
             gh issue comment "${NUM}" --body "queued behind active \`cascade/${{ steps.queue.outputs.foreign }}\` — the drain recompute drives this seed after fold/abort"
+          fi
+      -
+        name: Warn if the seed tag was superseded
+        if: steps.issue.outputs.num != ''
+        run: |
+          set -euo pipefail
+          SEEDTAG="${{ steps.seed.outputs.seed }}"; SEEDTAG="${SEEDTAG#*@}"
+          TAG="${{ steps.pin.outputs.tag }}"
+          if [ "${SEEDTAG}" != "${TAG}" ]; then
+            gh issue comment "${{ steps.issue.outputs.num }}" --body "seed tag \`${SEEDTAG}\` was superseded — pinned \`${TAG}\`, the pkg's newest attested release"
+            echo "::warning::seed tag ${SEEDTAG} superseded by ${TAG}"
           fi
       -
         name: Apply pin to pros-cascade.cmake on cascade/<seed>
@@ -484,10 +498,16 @@ jobs:
             echo "created PR: ${PR}"
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || echo "label 'cascade' not found; skipping"
+          AMVAR=$(gh variable get AUTO_MERGE 2>/dev/null || echo false)
+          if [ "${{ inputs.auto_merge || false }}" = "true" ] || [ "${AMVAR}" = "true" ]; then
+            gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
+              && echo "auto-merge enabled on ${PR}" \
+              || echo "::warning::could not enable auto-merge (repo may not allow it)"
+          fi
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
   fold:
-    if: github.event_name == 'workflow_dispatch' && inputs.fold != ''
+    if: github.event_name == 'workflow_dispatch' && (inputs.fold != '' || inputs.abort == true)
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -496,8 +516,15 @@ jobs:
         id: foldseed
         run: |
           set -euo pipefail
-          [ -z "${{ inputs.seed }}" ] || { echo "Error: pass fold OR seed, not both" >&2; exit 1; }
-          IN="${{ inputs.fold }}"
+          ABORT="${{ inputs.abort || false }}"
+          if [ "${ABORT}" = "true" ]; then
+            [ -z "${{ inputs.fold }}" ] || { echo "Error: pass fold OR abort, not both" >&2; exit 1; }
+            IN="${{ inputs.seed }}"   # abort names the cascade via seed
+            [ -n "${IN}" ] || { echo "Error: abort requires -f seed=<name>@<tag> (or <name>-<tag>)" >&2; exit 1; }
+          else
+            [ -z "${{ inputs.seed }}" ] || { echo "Error: pass fold OR seed, not both" >&2; exit 1; }
+            IN="${{ inputs.fold }}"
+          fi
           case "${IN}" in
             *@*) SEED="${IN/@/-}" ;;   # name@tag → anchor
             *)   SEED="${IN}" ;;       # already name-tag
@@ -505,7 +532,7 @@ jobs:
           ANCHOR_NAME="${SEED%-xpv*}"
           TAG="${SEED#${ANCHOR_NAME}-}"
           if [ "${ANCHOR_NAME}" = "${SEED}" ] || [ "${TAG}" = "${SEED}" ]; then
-            echo "Error: fold must be <name>-<tag> or <name>@<tag> (e.g. fmt-xpv12.1.0.6), got '${IN}'" >&2
+            echo "Error: fold/abort must be <name>-<tag> or <name>@<tag> (e.g. fmt-xpv12.1.0.6), got '${IN}'" >&2
             exit 1
           fi
           if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/cascade/${SEED}" >/dev/null 2>&1; then
@@ -515,15 +542,18 @@ jobs:
           {
             echo "seed=${SEED}"
             echo "anchor_name=${ANCHOR_NAME}"
+            echo "mode=$([ "${ABORT}" = "true" ] && echo abort || echo fold)"
           } >> "$GITHUB_OUTPUT"
-          echo "folding cascade/${SEED} (seed pkg ${ANCHOR_NAME})"
+          [ "${ABORT}" = "true" ] && echo "aborting cascade/${SEED} — folds the completed prefix" || echo "folding cascade/${SEED} (seed pkg ${ANCHOR_NAME})"
       -
         name: Checkout externpro
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
       -
-        name: Verify wavefront complete + extract pins
+        name: Verify wavefront + extract pins
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
@@ -531,7 +561,34 @@ jobs:
           git fetch origin "cascade/${SEED}"
           git show "origin/cascade/${SEED}:cmake/pros-cascade.cmake" > pc.txt
           cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${ANCHOR_NAME}" > bo.json 2>/dev/null
-          python3 - "$ANCHOR_NAME" <<'PY'
+          if [ "${{ steps.foldseed.outputs.mode }}" = "abort" ]; then
+            # abort folds the completed prefix — keep only pins whose
+            # releases still exist (404 = gone; any other error keeps the pin)
+            export GH_TOKEN="${PTOKEN:-${GH_TOKEN}}"
+            python3 <<'PY'
+          import re, subprocess, sys
+          out = []
+          for line in open('pc.txt'):
+              m = re.match(r'set\(xp_(\S+) REPO (\S+) TAG (\S+)', line)
+              if not m:
+                  out.append(line); continue
+              name, repo, tag = m.groups()
+              r = subprocess.run(['gh', 'api', 'repos/%s/releases/tags/%s' % (repo, tag)],
+                                 capture_output=True, text=True)
+              if r.returncode != 0 and '404' in r.stderr:
+                  print('::warning::%s@%s release is gone — dropping its pin' % (name, tag))
+              else:
+                  out.append(line)
+          kept = ''.join(out)
+          npins = sum(1 for l in out if l.startswith('set('))
+          if npins == 0:
+              print('Error: no pins with existing releases — nothing to fold', file=sys.stderr)
+              sys.exit(1)
+          open('pc.txt', 'w').write(kept)
+          print('abort: folding %d completed pin(s)' % npins)
+          PY
+          else
+            python3 - "$ANCHOR_NAME" <<'PY'
           import json, re, sys
           anchor_name = sys.argv[1]
           bo = json.load(open('bo.json'))
@@ -544,6 +601,7 @@ jobs:
               sys.exit(1)
           print('wavefront complete — folding pins: %s' % ', '.join(sorted(pinned)))
           PY
+          fi
       -
         name: Fold pros-cascade pins into pros.cmake on cascade/<seed>
         id: applyfold
@@ -604,25 +662,76 @@ jobs:
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
+          MODE="${{ steps.foldseed.outputs.mode }}"
           NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           ISSUETXT="its tracking issue"
           [ -z "${NUM}" ] || ISSUETXT="its tracking issue https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}"
-          PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
-          if [ -z "${PR}" ]; then
-            PR=$(gh pr create \
-              --base main --head "cascade/${SEED}" \
-              --title "fold ${SEED}" \
-              --body "Folds the completed wavefront of the \`cascade/${SEED}\` branch into the \`cmake/pros.cmake\` file.
+          if [ "${MODE}" = "abort" ]; then
+            TITLE="abort ${SEED}"
+            BODY="Aborts the \`cascade/${SEED}\` cascade — folds the completed prefix into the \`cmake/pros.cmake\` file.
+
+          The wavefront stalled, but the completed pins are valid releases whose \`.externpro\` gitlinks must stay reachable — the prefix promotes exactly like a normal fold. **Merge with a merge commit, not squash** — the \`pros-cascade:\` pin commits are the provenance.
+
+          Unpinned pkgs keep their old pins on main — \`depsMismatchCount\` surfaces the unfinished edges until a future release heals them. Open dependent sync PRs for this cascade are being closed.
+
+          Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes ${ISSUETXT} (marked aborted), and re-dispatches any queued seeds."
+          else
+            TITLE="fold ${SEED}"
+            BODY="Folds the completed wavefront of the \`cascade/${SEED}\` branch into the \`cmake/pros.cmake\` file.
 
           **Merge with a merge commit, not squash** — the \`pros-cascade:\` pin commits are the wavefront's provenance and keep dependents' \`.externpro\` gitlinks reachable; squashing orphans them.
 
-          Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes ${ISSUETXT}, and re-dispatches any queued seeds.")
+          Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes ${ISSUETXT}, and re-dispatches any queued seeds."
+          fi
+          PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
+          if [ -z "${PR}" ]; then
+            PR=$(gh pr create --base main --head "cascade/${SEED}" --title "${TITLE}" --body "${BODY}")
             echo "created PR: ${PR}"
           else
             echo "updated existing PR: ${PR}"
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || true
-          [ -z "${NUM}" ] || gh issue comment "${NUM}" --body "fold PR opened: ${PR} — merging deletes \`cascade/${SEED}\` and drains queued seeds"
+          AMVAR=$(gh variable get AUTO_MERGE 2>/dev/null || echo false)
+          if [ "${{ inputs.auto_merge || false }}" = "true" ] || [ "${AMVAR}" = "true" ]; then
+            gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
+              && echo "auto-merge enabled on ${PR}" \
+              || echo "::warning::could not enable auto-merge (repo may not allow it)"
+          fi
+          if [ "${MODE}" = "abort" ]; then
+            [ -z "${NUM}" ] || gh issue comment "${NUM}" --body "abort requested — fold-prefix PR opened: ${PR} — merging closes this issue (aborted) and drains queued seeds"
+          else
+            [ -z "${NUM}" ] || gh issue comment "${NUM}" --body "fold PR opened: ${PR} — merging deletes \`cascade/${SEED}\` and drains queued seeds"
+          fi
+      -
+        name: Close open cascade sync PRs
+        if: steps.foldseed.outputs.mode == 'abort' && steps.applyfold.outputs.changed == 'true'
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          SEED="${{ steps.foldseed.outputs.seed }}"
+          [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — cannot close dependent sync PRs"; exit 0; }
+          # one active cascade per catalog → any open cascade-labeled PR in an
+          # affected repo belongs to this abort
+          python3 <<'PY' > repos.txt
+          import json, re, subprocess
+          bo = json.load(open('bo.json'))
+          affected = [n for lvl in bo['levels'] for n in lvl]
+          pros = subprocess.run(['git', 'show', 'origin/main:cmake/pros.cmake'],
+                                capture_output=True, text=True).stdout
+          repos = dict(re.findall(r'set\(xp_([^\s)]+)\s+REPO\s+github\.com/([^\s)]+)', pros))
+          for d in affected:
+              print(repos.get(d, ''))
+          PY
+          sort -u repos.txt | while read -r repo; do
+            [ -n "${repo}" ] || continue
+            GH_TOKEN="${PTOKEN}" gh pr list -R "${repo}" --state open --label cascade --json number --jq '.[].number' 2>/dev/null | while read -r prnum; do
+              [ -n "${prnum}" ] || continue
+              GH_TOKEN="${PTOKEN}" gh pr close "${prnum}" -R "${repo}" \
+                --comment "cascade aborted — tracking: https://github.com/${GITHUB_REPOSITORY}/issues?q=is%3Aissue+label%3Acascade+${SEED}" \
+                && echo "closed ${repo}#${prnum}"
+            done
+          done
 
   folded:
     if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'cascade/')
@@ -632,9 +741,13 @@ jobs:
     steps:
       - name: Delete cascade branch + close tracking issue
         id: foldinfo
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           set -euo pipefail
-          SEED="${{ github.event.pull_request.head.ref }}"; SEED="${SEED#cascade/}"
+          SEED="${HEAD_REF}"; SEED="${SEED#cascade/}"
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/cascade/${SEED}" \
             && echo "deleted cascade/${SEED}" \
             || echo "::warning::could not delete cascade/${SEED} (already gone?)"
@@ -644,7 +757,12 @@ jobs:
             echo "num=${NUM}"
           } >> "$GITHUB_OUTPUT"
           if [ -n "${NUM}" ]; then
-            gh issue close -R "${GITHUB_REPOSITORY}" "${NUM}" --comment "folded to main via ${{ github.event.pull_request.html_url }} — \`cascade/${SEED}\` deleted"
+            if [[ "${PR_TITLE}" == abort* ]]; then
+              MSG="aborted — completed prefix folded to main via ${PR_URL} — \`cascade/${SEED}\` deleted; unfinished edges surface as depsMismatchCount on main"
+            else
+              MSG="folded to main via ${PR_URL} — \`cascade/${SEED}\` deleted"
+            fi
+            gh issue close -R "${GITHUB_REPOSITORY}" "${NUM}" --comment "${MSG}"
             echo "closed tracking issue #${NUM}"
           fi
       -
@@ -714,5 +832,40 @@ jobs:
             [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
             GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
               && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained after fold of \`cascade/${SEED}\` — re-dispatched" \
+              && echo "drained ${a} (issue #${num})"
+          done < queued.txt
+
+  drain:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Drain queued seeds
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          # safety net: re-drive any queued seed once no cascade/* branches
+          # remain — self-heals lost events with no polling during a cascade
+          REFS=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/cascade" --jq '.[].ref' 2>/dev/null || true)
+          if [ -n "${REFS}" ]; then
+            echo "cascade/* branches active — nothing to drain"
+            exit 0
+          fi
+          gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "cascade: in:title" --limit 20 \
+            --json number,title --jq '.[] | "\(.number)\t\(.title)"' > queued.txt
+          if [ ! -s queued.txt ]; then
+            echo "no queued seeds to drain"
+            exit 0
+          fi
+          cat queued.txt
+          [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — redispatch queued seeds manually"; exit 0; }
+          while IFS=$'\t' read -r num title; do
+            a="${title#cascade: }"            # name-tag
+            an="${a%-xpv*}"; tag="${a#${an}-}"
+            [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
+            GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
+              && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained by scheduled sweep — re-dispatched" \
               && echo "drained ${a} (issue #${num})"
           done < queued.txt
