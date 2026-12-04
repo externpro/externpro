@@ -35,6 +35,10 @@ on:
     - cron: '23 */6 * * *'
 concurrency:
   group: cascade
+  # pending runs hold member pins — queue:max keeps up to 100 waiting
+  # instead of canceling all but the last (default queue:single), which
+  # would drop member anchors when same-level repos publish together
+  queue: max
 jobs:
   coordinate:
     if: github.event_name != 'pull_request' && github.event_name != 'schedule' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
