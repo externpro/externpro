@@ -502,12 +502,12 @@ jobs:
             echo "created PR: ${PR}"
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || echo "label 'cascade' not found; skipping"
-          AMVAR=$(gh variable get AUTO_MERGE 2>/dev/null || echo false)
-          if [ "${{ inputs.auto_merge || false }}" = "true" ] || [ "${AMVAR}" = "true" ]; then
-            gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
-              && echo "auto-merge enabled on ${PR}" \
-              || echo "::warning::could not enable auto-merge (repo may not allow it)"
-          fi
+          # leaf pins are attestation-verified one-liners — auto-merge so
+          # the leaf path is hands-off end-to-end (folded then closes the
+          # tracking issue, deletes the branch, regens deps artifacts)
+          gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
+            && echo "auto-merge enabled on ${PR}" \
+            || echo "::warning::could not enable auto-merge (repo may not allow it)"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
   fold:
