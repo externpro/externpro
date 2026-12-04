@@ -738,12 +738,12 @@ jobs:
           done
 
   folded:
-    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'cascade/')
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && (startsWith(github.event.pull_request.head.ref, 'cascade/') || startsWith(github.event.pull_request.head.ref, 'pin/'))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Delete cascade branch + close tracking issue
+      - name: Delete merged branch + close tracking issue
         id: foldinfo
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -751,21 +751,31 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           set -euo pipefail
-          SEED="${HEAD_REF}"; SEED="${SEED#cascade/}"
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/cascade/${SEED}" \
-            && echo "deleted cascade/${SEED}" \
-            || echo "::warning::could not delete cascade/${SEED} (already gone?)"
-          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" \
+            && echo "deleted ${HEAD_REF}" \
+            || echo "::warning::could not delete ${HEAD_REF} (already gone?)"
+          NUM=""; KIND="${HEAD_REF%%/*}"; NAME="${HEAD_REF#*/}"
+          if [ "${KIND}" = "pin" ]; then
+            # the pin PR body carries "tracking issue #N"; fall back to a
+            # title search on the leaf's `cascade: <name>-<tag>` issue
+            NUM=$(gh pr view "${PR_URL}" --json body --jq .body \
+              | grep -o 'tracking issue #[0-9]*' | grep -o '[0-9]*' || true)
+            [ -n "${NUM}" ] || NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open \
+              --search "\"cascade: ${NAME}-\" in:title" --json number --jq '.[0].number // empty')
+            MSG="pinned to main via ${PR_URL} — \`${HEAD_REF}\` deleted"
+          else
+            NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
+            if [[ "${PR_TITLE}" == abort* ]]; then
+              MSG="aborted — completed prefix folded to main via ${PR_URL} — \`${HEAD_REF}\` deleted; unfinished edges surface as depsMismatchCount on main"
+            else
+              MSG="folded to main via ${PR_URL} — \`${HEAD_REF}\` deleted"
+            fi
+          fi
           {
-            echo "seed=${SEED}"
+            echo "desc=${HEAD_REF}"
             echo "num=${NUM}"
           } >> "$GITHUB_OUTPUT"
           if [ -n "${NUM}" ]; then
-            if [[ "${PR_TITLE}" == abort* ]]; then
-              MSG="aborted — completed prefix folded to main via ${PR_URL} — \`cascade/${SEED}\` deleted; unfinished edges surface as depsMismatchCount on main"
-            else
-              MSG="folded to main via ${PR_URL} — \`cascade/${SEED}\` deleted"
-            fi
             gh issue close -R "${GITHUB_REPOSITORY}" "${NUM}" --comment "${MSG}"
             echo "closed tracking issue #${NUM}"
           fi
@@ -814,7 +824,7 @@ jobs:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
         run: |
           set -euo pipefail
-          SEED="${{ steps.foldinfo.outputs.seed }}"
+          DESC="${{ steps.foldinfo.outputs.desc }}"
           # a queued seed re-queued behind a still-active cascade would just
           # re-comment — only drain when no cascade/* branches remain
           REFS=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/cascade" --jq '.[].ref' 2>/dev/null || true)
@@ -835,7 +845,7 @@ jobs:
             an="${a%-xpv*}"; tag="${a#${an}-}"
             [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
             GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
-              && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained after fold of \`cascade/${SEED}\` — re-dispatched" \
+              && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained after merge of \`${DESC}\` — re-dispatched" \
               && echo "drained ${a} (issue #${num})"
           done < queued.txt
 
