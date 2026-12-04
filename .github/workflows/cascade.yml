@@ -747,14 +747,28 @@ jobs:
         id: foldinfo
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           set -euo pipefail
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" \
-            && echo "deleted ${HEAD_REF}" \
-            || echo "::warning::could not delete ${HEAD_REF} (already gone?)"
           NUM=""; KIND="${HEAD_REF%%/*}"; NAME="${HEAD_REF#*/}"
+          # a squash-merged cascade PR orphans every member's .externpro
+          # gitlink — only drop the branch when the merged head is provably
+          # an ancestor of main; otherwise retain it to keep SHAs reachable
+          DELETE=true
+          if [ "${KIND}" = "cascade" ]; then
+            ST=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${HEAD_SHA}...main" --jq .status 2>/dev/null || echo unknown)
+            if [ "${ST}" != "ahead" ] && [ "${ST}" != "identical" ]; then
+              DELETE=false
+              echo "::warning::merged head not an ancestor of main (status: ${ST}) — squash-merged? retaining ${HEAD_REF} to keep member gitlinks reachable"
+            fi
+          fi
+          if [ "${DELETE}" = "true" ]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" \
+              && echo "deleted ${HEAD_REF}" \
+              || echo "::warning::could not delete ${HEAD_REF} (already gone?)"
+          fi
           if [ "${KIND}" = "pin" ]; then
             # the pin PR body carries "tracking issue #N"; fall back to a
             # title search on the leaf's `cascade: <name>-<tag>` issue
@@ -770,6 +784,7 @@ jobs:
             else
               MSG="folded to main via ${PR_URL} — \`${HEAD_REF}\` deleted"
             fi
+            [ "${DELETE}" = "true" ] || MSG="squash-merge detected on ${PR_URL} — \`${HEAD_REF}\` RETAINED to keep member gitlinks reachable (fold commits must merge, not squash)"
           fi
           {
             echo "desc=${HEAD_REF}"
