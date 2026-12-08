@@ -871,6 +871,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - uses: actions/checkout@v6
       - name: Drain queued seeds
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
@@ -899,3 +900,8 @@ jobs:
               && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained by scheduled sweep — re-dispatched" \
               && echo "drained ${a} (issue #${num})"
           done < queued.txt
+      -
+        name: Sweep stale tracking issues
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+        run: python3 scripts/cascade-sweep.py
