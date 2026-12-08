@@ -728,6 +728,7 @@ jobs:
           [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — redispatch queued seeds manually"; exit 0; }
           while IFS=$'\t' read -r num title; do
             a="${title#cascade: }"            # name-tag
+            case "${a}" in *" "*) continue ;; esac   # feature issues ("cascade: coordinator") aren't seeds
             an="${a%-xpv*}"; tag="${a#${an}-}"
             [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
             GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
@@ -764,6 +765,7 @@ jobs:
           [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — redispatch queued seeds manually"; exit 0; }
           while IFS=$'\t' read -r num title; do
             a="${title#cascade: }"            # name-tag
+            case "${a}" in *" "*) continue ;; esac   # feature issues ("cascade: coordinator") aren't seeds
             an="${a%-xpv*}"; tag="${a#${an}-}"
             [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
             GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
