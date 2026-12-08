@@ -13,8 +13,8 @@
 #
 #   run with no -D args for usage
 #
-# MODE=build-order prints {"levels": [[...]], "external": [...]} — actionable
-#   nodes level-ordered by longest path from the seed, plus in-graph
+# MODE=build-order prints {"levels": [[...]], "external": [...], "deps": {...}}
+#   — actionable nodes level-ordered by longest path from the seed, plus in-graph
 #   out-of-scope nodes (notification list; uncataloged deps land here too).
 #   Omit SEED for the whole catalog: every node grouped by dep-depth from
 #   the graph roots — the "externpro changed, rebuild everything once"
@@ -334,8 +334,26 @@ function(cjBuildOrder)
     endforeach()
     list(JOIN _extj ", " _extj)
   endif()
+  # deps: in-affected dependencies per node — consumers do readiness
+  # checks against the same (possibly FRESH) graph that produced the
+  # levels instead of the committed deps.json
+  set(_deps)
+  foreach(_n ${cjAffected})
+    set(_ins)
+    foreach(_d ${cjDeps_${_n}})
+      if("${_d}" IN_LIST cjAffected)
+        list(APPEND _ins "${_d}")
+      endif()
+    endforeach()
+    if(NOT "${_ins}" STREQUAL "")
+      list(SORT _ins)
+      list(JOIN _ins "\", \"" _inj)
+      list(APPEND _deps "\"${_n}\": [\"${_inj}\"]")
+    endif()
+  endforeach()
+  list(JOIN _deps ", " _deps)
   # machine output → stdout (message() goes to stderr)
-  execute_process(COMMAND ${CMAKE_COMMAND} -E echo "{\"levels\": [${_levels}], \"external\": [${_extj}]}")
+  execute_process(COMMAND ${CMAKE_COMMAND} -E echo "{\"levels\": [${_levels}], \"external\": [${_extj}], \"deps\": {${_deps}}}")
 endfunction()
 
 ######## MODE=pin ########
@@ -591,7 +609,7 @@ function(cjUsage)
   execute_process(COMMAND ${CMAKE_COMMAND} -E echo
     "xpcascade.cmake — `cmake -P` cascade tool (build-order | pin | status)\n\n"
     "  cmake -P cmake/xpcascade.cmake -DMODE=<mode> -DSEED=<name>[@<tag>]\n\n"
-    "  MODE=build-order (default)  prints {\"levels\":[…],\"external\":[…]}\n"
+    "  MODE=build-order (default)  prints {\"levels\":[…],\"external\":[…],\"deps\":{…}}\n"
     "     with -DSEED=<name>: the seed's dependent wavefront, level-ordered\n"
     "     without SEED: whole-catalog order — every node at its dep-depth\n"
     "     from the graph roots (the 'rebuild everything once' ordering)\n"

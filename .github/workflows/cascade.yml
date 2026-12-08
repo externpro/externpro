@@ -310,9 +310,10 @@ jobs:
           anchor, anchor_name = sys.argv[1], sys.argv[2]
           bo = json.load(open('bo.json'))
           affected = [n for lvl in bo['levels'] for n in lvl]
-          deps_of = {}
-          for e in json.load(open('cmake/deps.json'))['edges']:
-              deps_of.setdefault(e['dependent'], set()).add(e['dependency'])
+          # deps come from the same FRESH build-order computation as the
+          # levels — the committed deps.json could disagree with the live
+          # graph and release a dependent before an unpinned dep
+          deps_of = {n: set(ds) for n, ds in bo.get('deps', {}).items()}
           r = subprocess.run(['git', 'show', 'origin/cascade/%s:cmake/pros-cascade.cmake' % anchor],
                              capture_output=True, text=True)
           pinned = set(re.findall(r'set\(xp_([^\s)]+)', r.stdout))
