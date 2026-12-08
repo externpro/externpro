@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+# syncwave: fleet sync wave — seed=syncs on cascade.yml. Dispatches a plain
+# xpsync (no inputs — works on any deployed caller version) at every catalog
+# repo lacking an open sync PR, then reports the wave as a live status table
+# on a tracking issue (`sync wave: catalog-<YYMMDD>`), rewritten in place on
+# every run. Membership is derived: an open xpsync-* PR on the default ref IS
+# a member — PRs from manual dispatches or earlier waves are adopted. Merges
+# carry no release:tag, so they dead-end by construction (no tag, no build,
+# no release). AUTO_MERGE merges ready/waivable PRs (--merge --delete-branch)
+# under PTOKEN.
+#
+# states: synced | ready | waivable | in-flight | blocked | needs-dispatch
+# waivable = only macos checks outstanding past MACOS_TIMEOUT_MIN — the
+# hosted-runner capacity kill (queued ~15m then CANCELLED with zero steps);
+# a cancelled macos run is re-queued once while the PR is young.
+#
+# env: GITHUB_REPOSITORY (owner/repo), PTOKEN (XPRO_TOKEN — member-repo
+# dispatch/merge/checks; degrades to report-only without it), AUTO_MERGE,
+# DISPATCH_PACE_SECONDS (default 20), MACOS_TIMEOUT_MIN (default 15).
+# --dry-run prints the table without dispatching, merging, or writing issues.
+import base64, json, os, re, subprocess, sys, time
+from datetime import datetime, timezone
+
+REPO = os.environ.get('GITHUB_REPOSITORY') or sys.exit(
+    'GITHUB_REPOSITORY unset — run e.g.\n'
+    '  GITHUB_REPOSITORY=externpro/externpro python3 scripts/cascade/syncwave.py --dry-run')
+PT = os.environ.get('PTOKEN') or None
+DRY = '--dry-run' in sys.argv
+AUTO_MERGE = os.environ.get('AUTO_MERGE') == 'true'
+PACE = int(os.environ.get('DISPATCH_PACE_SECONDS', '20'))
+MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN', '15'))
+NOW = datetime.now(timezone.utc)
+
+GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
+FAILED = {'FAILURE', 'CANCELLED', 'ERROR', 'STARTUP_FAILURE', 'TIMED_OUT',
+          'ACTION_REQUIRED', 'STALE'}
+STATES = ['blocked', 'dispatched', 'needs-dispatch', 'in-flight',
+          'waivable', 'ready', 'synced']
+EMOJI = {'synced': '✅', 'ready': '🟢', 'waivable': '🟡', 'in-flight': '🔵',
+         'blocked': '🔴', 'needs-dispatch': '⚪', 'dispatched': '🟣'}
+
+
+def gh(args, token=None, check=False):
+    env = dict(os.environ)
+    if token:
+        env['GH_TOKEN'] = token
+    r = subprocess.run(['gh'] + args, capture_output=True, text=True, env=env)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout.strip(), r.returncode
+
+
+def ghj(args, token=None):
+    out, _ = gh(args, token)
+    try:
+        return json.loads(out) if out else None
+    except json.JSONDecodeError:
+        return None
+
+
+def catalog():
+    """deps.json nodes on main → [owner/repo, ...]"""
+    raw, _ = gh(['api', f'repos/{REPO}/contents/cmake/deps.json', '--jq', '.content'])
+    if not raw:
+        sys.exit('could not fetch deps.json')
+    nodes = json.loads(base64.b64decode(raw))['nodes']
+    return [n['repo'].removeprefix('github.com/') for n in nodes.values()]
+
+
+def age_min(iso):
+    try:
+        created = datetime.fromisoformat(iso.replace('Z', '+00:00'))
+        return int((NOW - created).total_seconds() // 60)
+    except (TypeError, ValueError):
+        return 0
+
+
+def classify(repo, pr):
+    """open sync PR → (state, checks-summary, note)"""
+    if pr.get('mergeable') == 'CONFLICTING':
+        return 'blocked', '—', 'CONFLICTING — needs a re-sync or manual rebase'
+    checks = ghj(['pr', 'checks', str(pr['number']), '-R', repo,
+                  '--json', 'name,state,link'], token=PT) or []
+    p = q = mp = mc = f = 0
+    cancelled_run = None
+    for c in checks:
+        name, state = c['name'], c['state']
+        if state in GREEN:
+            p += 1
+        elif name.startswith('macos') and state == 'CANCELLED':
+            mc += 1
+            if not cancelled_run:
+                m = re.search(r'/runs/(\d+)/job/', c.get('link') or '')
+                cancelled_run = m.group(1) if m else None
+        elif state in FAILED:
+            f += 1
+        elif name.startswith('macos'):
+            mp += 1
+        else:
+            q += 1
+    total = p + q + mp + mc + f
+    summary = f'{p} green' \
+        + (f', {q} pending' if q else '') \
+        + (f', {mp + mc} macos' if mp + mc else '') \
+        + (f', {f} failed' if f else '') if total else 'no checks'
+    age = age_min(pr.get('createdAt'))
+    url = pr['url']
+    if f:
+        return 'blocked', summary, f'{f} check(s) failed'
+    if q:
+        return 'in-flight', summary, ''
+    if mp + mc:
+        if age >= MACOS_MIN:
+            return 'waivable', summary, f'macos checks never green after {age}m'
+        if mc and cancelled_run and PT and not DRY:
+            _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'], token=PT)
+            note = f'macos cancelled — re-queued run {cancelled_run}' if rc == 0 \
+                else 'macos cancelled — rerun failed; waives at timeout'
+            return 'in-flight', summary, note
+        return 'in-flight', summary, f'only macos outstanding ({age}m < {MACOS_MIN}m)'
+    return 'ready', summary, ''
+
+
+def repo_state(repo, externpro_sha):
+    """→ dict(repo, state, url, checks, note)"""
+    prs = ghj(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '5',
+               '--json', 'number,url,headRefName,mergeable,createdAt'], token=PT) or []
+    pr = next((p for p in prs if p['headRefName'].startswith('xpsync-')), None)
+    if pr:
+        state, summary, note = classify(repo, pr)
+        return {'repo': repo, 'state': state, 'url': pr['url'], 'checks': summary,
+                'note': note, 'num': pr['number']}
+    run = ghj(['run', 'list', '-R', repo, '--workflow', 'xpsync.yml', '--limit', '1',
+               '--json', 'status,conclusion,url'], token=PT)
+    run = run[0] if run else {}
+    if run.get('status') in ('queued', 'in_progress'):
+        return {'repo': repo, 'state': 'in-flight', 'url': '', 'checks': '—',
+                'note': f'[sync running]({run["url"]})'}
+    if run.get('conclusion') == 'failure':
+        return {'repo': repo, 'state': 'blocked', 'url': '', 'checks': '—',
+                'note': f'[sync failed]({run["url"]})'}
+    gitlink = ghj(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
+    if gitlink and gitlink == externpro_sha:
+        return {'repo': repo, 'state': 'synced', 'url': '', 'checks': '—', 'note': ''}
+    return {'repo': repo, 'state': 'needs-dispatch', 'url': '', 'checks': '—',
+            'note': 'legacy .devcontainer layout' if not gitlink else ''}
+
+
+def render(rows):
+    lines = ['A fleet `xpsync` wave: every catalog repo syncing to externpro '
+             '`main`, merging without `release:tag` — merges dead-end '
+             '(no tag, no build, no release). State re-derives on each '
+             '`cascade.yml` run with `-f seed=syncs`.', '',
+             f'_updated {NOW:%Y-%m-%d %H:%M} UTC_', '',
+             '| repo | state | sync PR | checks | notes |',
+             '|---|---|---|---|---|']
+    for s in STATES:
+        for r in rows:
+            if r['state'] != s:
+                continue
+            pr = f"[#{r['num']}]({r['url']})" if r['url'] else '—'
+            lines.append(f"| {r['repo']} | {EMOJI[r['state']]} {r['state']} "
+                         f"| {pr} | {r['checks']} | {r['note']} |")
+    counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
+    lines += ['', ' · '.join(f'{EMOJI[s]} {s}: {counts[s]}' for s in STATES)]
+    return '\n'.join(lines)
+
+
+def main():
+    externpro_sha = ghj(['api', f'repos/{REPO}/commits/main', '--jq', '.sha'])
+    rows = [repo_state(r, externpro_sha) for r in catalog()]
+
+    # dispatch the gaps (plain xpsync — any caller version), paced
+    dispatched = []
+    if PT and not DRY:
+        for r in rows:
+            if r['state'] != 'needs-dispatch':
+                continue
+            _, rc = gh(['workflow', 'run', 'xpsync.yml', '-R', r['repo']], token=PT)
+            r['state'] = 'dispatched'
+            r['note'] = 'xpsync dispatched' if rc == 0 else 'dispatch FAILED'
+            dispatched.append(r['repo'])
+            if PACE:
+                time.sleep(PACE)
+    else:
+        for r in rows:
+            if r['state'] == 'needs-dispatch':
+                r['note'] = ('no XPRO_TOKEN — dispatch manually'
+                             if not DRY else 'would dispatch xpsync')
+
+    # merge the ready set under auto_merge
+    if AUTO_MERGE and PT and not DRY:
+        for r in rows:
+            if r['state'] not in ('ready', 'waivable'):
+                continue
+            waived = r['state'] == 'waivable'
+            out, rc = gh(['pr', 'merge', str(r['num']), '-R', r['repo'],
+                          '--merge', '--delete-branch'], token=PT)
+            if rc == 0:
+                r['state'] = 'synced'
+                r['note'] = (f'merged WITHOUT macos build — {r["note"]}'
+                             if waived else 'merged')
+            else:
+                r['note'] = f'merge failed: {out or rc}'
+    elif AUTO_MERGE:
+        print('::warning::auto_merge requested but no PTOKEN — report only',
+              file=sys.stderr)
+
+    table = render(rows)
+    print(table)
+
+    # tracking issue: reuse the open 'sync wave:' issue, else create
+    if DRY:
+        return
+    url = ghj(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
+               '"sync wave:" in:title', '--json', 'url',
+               '--jq', '.[0].url // empty'])
+    if not url:
+        title = f'sync wave: catalog-{NOW:%y%m%d}'
+        url, rc = gh(['issue', 'create', '-R', REPO, '--title', title,
+                      '--body', table], check=False)
+        if rc != 0:
+            sys.exit(f'could not create tracking issue: {url}')
+        num = url.rsplit('/', 1)[-1]
+        print(f'created tracking issue {url}')
+        subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
+                        '--add-label', 'cascade'],
+                       capture_output=True)
+    else:
+        num = url.rsplit('/', 1)[-1]
+        print(f'updating tracking issue {url}')
+    with open('/tmp/syncwave.md', 'w') as fh:
+        fh.write(table)
+    subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
+                    '--body-file', '/tmp/syncwave.md'], check=True)
+    summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary_path:
+        with open(summary_path, 'a') as fh:
+            fh.write(table + '\n')
+
+
+if __name__ == '__main__':
+    main()

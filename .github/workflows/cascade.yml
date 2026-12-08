@@ -27,6 +27,11 @@ on:
         required: false
         type: boolean
         default: false
+      dispatch_pace_seconds:
+        description: 'seconds to sleep between member-repo dispatches (0 = burst)'
+        required: false
+        type: string
+        default: '20'
   repository_dispatch:
     types: [cascade-seed]
   pull_request:
@@ -41,7 +46,7 @@ concurrency:
   queue: max
 jobs:
   coordinate:
-    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && inputs.seed != 'syncs' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -416,6 +421,20 @@ jobs:
             || echo "::warning::could not enable auto-merge (repo may not allow it)"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
+  syncwave:
+    if: github.event_name == 'workflow_dispatch' && inputs.seed == 'syncs'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+      -
+        name: Sync wave
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+          AUTO_MERGE: ${{ inputs.auto_merge }}
+          DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
+        run: python3 scripts/cascade/syncwave.py
   fold:
     if: github.event_name == 'workflow_dispatch' && (inputs.fold != '' || inputs.abort == true)
     runs-on: ubuntu-latest
