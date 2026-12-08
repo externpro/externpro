@@ -12,7 +12,9 @@
 import base64, json, os, re, subprocess, sys
 from datetime import datetime, timezone, timedelta
 
-REPO = os.environ['GITHUB_REPOSITORY']
+REPO = os.environ.get('GITHUB_REPOSITORY') or sys.exit(
+    'GITHUB_REPOSITORY unset — run e.g.\n'
+    '  GITHUB_REPOSITORY=externpro/externpro python3 scripts/cascade-sweep.py --dry-run')
 PT = os.environ.get('PTOKEN') or None
 DRY = '--dry-run' in sys.argv
 NOW = datetime.now(timezone.utc)
