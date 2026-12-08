@@ -264,19 +264,7 @@ jobs:
             git checkout -B "cascade/${ANCHOR}" origin/main
             printf '# transient cascade pins — maintained by the cascade coordinator on\n# cascade/<seed> branches; folded into pros.cmake at fold time\n' > cmake/pros-cascade.cmake
           fi
-          python3 - "$NAME" <<'PY'
-          import re, sys
-          name = sys.argv[1]
-          pin = open('pin.txt').read().rstrip() + '\n'
-          src = open('cmake/pros-cascade.cmake').read()
-          matches = list(re.finditer(r'set\(xp_%s\b[^)]*\)' % re.escape(name), src))
-          if matches:
-              m = matches[-1]
-              new = src[:m.start()] + pin.rstrip() + src[m.end():]
-          else:
-              new = src.rstrip() + '\n' + pin
-          open('cmake/pros-cascade.cmake', 'w').write(new)
-          PY
+          python3 scripts/cascade/pin-apply.py cmake/pros-cascade.cmake pin.txt
           # status --porcelain, not diff --quiet: pros-cascade.cmake is
           # untracked on first creation and plain diff would see no change
           if [ -z "$(git status --porcelain -- cmake/pros-cascade.cmake)" ]; then
@@ -305,29 +293,7 @@ jobs:
           ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
           ISSUE="${{ steps.issue.outputs.num }}"
           git fetch origin >/dev/null
-          python3 - "$ANCHOR" "$ANCHOR_NAME" <<'PY' > ready.txt
-          import json, re, subprocess, sys
-          anchor, anchor_name = sys.argv[1], sys.argv[2]
-          bo = json.load(open('bo.json'))
-          affected = [n for lvl in bo['levels'] for n in lvl]
-          # deps come from the same FRESH build-order computation as the
-          # levels — the committed deps.json could disagree with the live
-          # graph and release a dependent before an unpinned dep
-          deps_of = {n: set(ds) for n, ds in bo.get('deps', {}).items()}
-          r = subprocess.run(['git', 'show', 'origin/cascade/%s:cmake/pros-cascade.cmake' % anchor],
-                             capture_output=True, text=True)
-          pinned = set(re.findall(r'set\(xp_([^\s)]+)', r.stdout))
-          pros = subprocess.run(['git', 'show', 'origin/main:cmake/pros.cmake'],
-                                capture_output=True, text=True).stdout
-          repos = dict(re.findall(r'set\(xp_([^\s)]+)\s+REPO\s+github\.com/([^\s)]+)', pros))
-          # a dependent is ready when every affected dep (incl. the seed) is pinned
-          sel = set(affected) | {anchor_name}
-          for d in affected:
-              if d in pinned:
-                  continue
-              if deps_of.get(d, set()) & sel <= pinned:
-                  print('%s %s' % (d, repos.get(d, '')))
-          PY
+          python3 scripts/cascade/ready.py "$ANCHOR" "$ANCHOR_NAME" > ready.txt
           cat ready.txt
           if [ -z "${PTOKEN:-}" ]; then
             echo "::warning::secrets.XPRO_TOKEN not set — cannot dispatch dependent syncs"
@@ -385,34 +351,7 @@ jobs:
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
           ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
           touch ready.txt
-          python3 - "$ANCHOR" "${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}" <<'PY' > wavefront.md
-          import json, re, subprocess, sys
-          anchor, seed = sys.argv[1], sys.argv[2]
-          bo = json.load(open('bo.json'))
-          r = subprocess.run(['git', 'show', 'origin/cascade/%s:cmake/pros-cascade.cmake' % anchor],
-                             capture_output=True, text=True)
-          pinned = set(re.findall(r'set\(xp_([^\s)]+)', r.stdout))
-          dispatched = set(l.split()[0] for l in open('ready.txt') if l.split())
-          out = ['Tracking issue for the cascade seeded by `%s` — branch `cascade/%s`.' % (seed, anchor),
-                 '', '### wavefront']
-          done = True
-          for lvl in bo['levels']:
-              for n in lvl:
-                  if n in pinned:
-                      st, icon = 'pinned', '✅'
-                  elif n in dispatched:
-                      st, icon, done = 'dispatched', '🚀', False
-                  else:
-                      st, icon, done = 'pending', '⏳', False
-                  out.append('- %s `%s` — %s' % (icon, n, st))
-          ext = bo.get('external') or []
-          if ext:
-              out += ['', '### external (report-only)']
-              out += ['- `%s` — %s' % (e['name'], e.get('repo', '')) for e in ext]
-          if done:
-              out += ['', '**wavefront complete** — fold to main via `gh workflow run cascade.yml -f fold=%s`' % anchor]
-          print('\n'.join(out))
-          PY
+          python3 scripts/cascade/wavefront.py "$ANCHOR" "${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}" > wavefront.md
           cat wavefront.md
           gh issue edit "${{ steps.issue.outputs.num }}" --body-file wavefront.md
       -
@@ -429,22 +368,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git fetch origin main
           git checkout -B "pin/${NAME}" origin/main
-          python3 - "$NAME" <<'PY'
-          import re, sys
-          name = sys.argv[1]
-          pin = open('pin.txt').read().rstrip() + '\n'
-          src = open('cmake/pros.cmake').read()
-          # pros.cmake may carry several set(xp_<pkg>) blocks — the extra
-          # ones are local-override templates (DIST_DIR/XPRO_PATH); the last
-          # set() wins, so only that one is the pin to replace
-          matches = list(re.finditer(r'set\(xp_%s\b[^)]*\)' % re.escape(name), src))
-          if matches:
-              m = matches[-1]
-              new = src[:m.start()] + pin.rstrip() + src[m.end():]
-          else:
-              new = src.rstrip() + '\n' + pin
-          open('cmake/pros.cmake', 'w').write(new)
-          PY
+          python3 scripts/cascade/pin-apply.py cmake/pros.cmake pin.txt
           if git diff --quiet; then
             echo "pin already current — nothing to do"
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -570,42 +494,9 @@ jobs:
             # abort folds the completed prefix — keep only pins whose
             # releases still exist (404 = gone; any other error keeps the pin)
             export GH_TOKEN="${PTOKEN:-${GH_TOKEN}}"
-            python3 <<'PY'
-          import re, subprocess, sys
-          out = []
-          for line in open('pc.txt'):
-              m = re.match(r'set\(xp_(\S+) REPO (\S+) TAG (\S+)', line)
-              if not m:
-                  out.append(line); continue
-              name, repo, tag = m.groups()
-              r = subprocess.run(['gh', 'api', 'repos/%s/releases/tags/%s' % (repo, tag)],
-                                 capture_output=True, text=True)
-              if r.returncode != 0 and '404' in r.stderr:
-                  print('::warning::%s@%s release is gone — dropping its pin' % (name, tag))
-              else:
-                  out.append(line)
-          kept = ''.join(out)
-          npins = sum(1 for l in out if l.startswith('set('))
-          if npins == 0:
-              print('Error: no pins with existing releases — nothing to fold', file=sys.stderr)
-              sys.exit(1)
-          open('pc.txt', 'w').write(kept)
-          print('abort: folding %d completed pin(s)' % npins)
-          PY
+            python3 scripts/cascade/abort-pins.py
           else
-            python3 - "$ANCHOR_NAME" <<'PY'
-          import json, re, sys
-          anchor_name = sys.argv[1]
-          bo = json.load(open('bo.json'))
-          expected = {anchor_name} | {n for lvl in bo['levels'] for n in lvl}
-          pinned = set(re.findall(r'set\(xp_([^\s)]+)', open('pc.txt').read()))
-          missing = expected - pinned
-          if missing:
-              print('Error: wavefront incomplete — refusing to fold; unpinned: %s'
-                    % ', '.join(sorted(missing)), file=sys.stderr)
-              sys.exit(1)
-          print('wavefront complete — folding pins: %s' % ', '.join(sorted(pinned)))
-          PY
+            python3 scripts/cascade/fold-check.py "$ANCHOR_NAME"
           fi
       -
         name: Fold pros-cascade pins into pros.cmake on cascade/<seed>
@@ -626,19 +517,7 @@ jobs:
             echo "::error::main moved since the cascade forked and now conflicts — resolve cascade/${SEED} by hand or re-run the wavefront"
             exit 1
           fi
-          python3 <<'PY'
-          import re
-          src = open('cmake/pros.cmake').read()
-          for pin in re.findall(r'set\(xp_[^\s)]+\b[^)]*\)', open('pc.txt').read()):
-              name = re.match(r'set\(xp_([^\s)]+)', pin).group(1)
-              matches = list(re.finditer(r'set\(xp_%s\b[^)]*\)' % re.escape(name), src))
-              if matches:
-                  m = matches[-1]   # last set() wins — that one is the pin
-                  src = src[:m.start()] + pin + src[m.end():]
-              else:
-                  src = src.rstrip() + '\n' + pin
-          open('cmake/pros.cmake', 'w').write(src)
-          PY
+          python3 scripts/cascade/pin-apply.py cmake/pros.cmake pc.txt
           git rm -q cmake/pros-cascade.cmake
           git add cmake/pros.cmake
           if git diff --cached --quiet origin/main; then
@@ -718,16 +597,7 @@ jobs:
           [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — cannot close dependent sync PRs"; exit 0; }
           # one active cascade per catalog → any open cascade-labeled PR in an
           # affected repo belongs to this abort
-          python3 <<'PY' > repos.txt
-          import json, re, subprocess
-          bo = json.load(open('bo.json'))
-          affected = [n for lvl in bo['levels'] for n in lvl]
-          pros = subprocess.run(['git', 'show', 'origin/main:cmake/pros.cmake'],
-                                capture_output=True, text=True).stdout
-          repos = dict(re.findall(r'set\(xp_([^\s)]+)\s+REPO\s+github\.com/([^\s)]+)', pros))
-          for d in affected:
-              print(repos.get(d, ''))
-          PY
+          python3 scripts/cascade/affected-repos.py > repos.txt
           sort -u repos.txt | while read -r repo; do
             [ -n "${repo}" ] || continue
             GH_TOKEN="${PTOKEN}" gh pr list -R "${repo}" --state open --label cascade --json number --jq '.[].number' 2>/dev/null | while read -r prnum; do
@@ -904,4 +774,4 @@ jobs:
         name: Sweep stale tracking issues
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
-        run: python3 scripts/cascade-sweep.py
+        run: python3 scripts/cascade/sweep.py

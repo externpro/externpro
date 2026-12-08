@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# cascade-sweep: report stalled cascade tracking issues (scheduled sweep in
-# cascade.yml's drain job). For each open `cascade:` issue, staleness is
-# measured on the wavefront — an active cascade's last pin commit, a leaf's
-# pin-PR freshness — never on issue chatter (incl. this sweep's own comments).
-# Stale issues get a single rolling status comment (upserted in place via a
-# <!-- cascade-sweep --> marker) naming the actual blockers.
+# sweep: report stalled cascade tracking issues (runs in cascade.yml's
+# drain job). For each open `cascade:` issue, staleness is measured on the
+# wavefront — an active cascade's last pin commit, a leaf's pin-PR
+# freshness — never on issue chatter (incl. this sweep's own comments).
+# Stale issues get a single rolling status comment (upserted in place via
+# a <!-- cascade-sweep --> marker) naming the actual blockers.
 #
 # env: GITHUB_REPOSITORY (owner/repo, set by Actions), PTOKEN (XPRO_TOKEN —
 # optional; member-repo sync-PR checks degrade gracefully without it),
@@ -14,7 +14,7 @@ from datetime import datetime, timezone, timedelta
 
 REPO = os.environ.get('GITHUB_REPOSITORY') or sys.exit(
     'GITHUB_REPOSITORY unset — run e.g.\n'
-    '  GITHUB_REPOSITORY=externpro/externpro python3 scripts/cascade-sweep.py --dry-run')
+    '  GITHUB_REPOSITORY=externpro/externpro python3 scripts/cascade/sweep.py --dry-run')
 PT = os.environ.get('PTOKEN') or None
 DRY = '--dry-run' in sys.argv
 NOW = datetime.now(timezone.utc)
