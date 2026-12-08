@@ -1,0 +1,23 @@
+name: tokencheck
+# daily XPRO_TOKEN health check — the PAT gates every cross-repo hop
+# (listener dispatches, dependent syncs, project updates); its failures
+# degrade to ::warning:: + exit 0, so this probes it and reports via
+# GITHUB_TOKEN (a dead token can't announce its own death)
+permissions:
+  issues: write
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      -
+        name: Probe XPRO_TOKEN and report
+        env:
+          PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+        run: python3 scripts/tokencheck.py
