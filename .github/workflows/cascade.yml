@@ -395,9 +395,13 @@ jobs:
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || echo "label 'cascade' not found; skipping"
           # leaf pins are attestation-verified one-liners — auto-merge so
-          # the leaf path is hands-off end-to-end (folded then closes the
-          # tracking issue, deletes the branch, regens deps artifacts)
-          gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
+          # the leaf path is hands-off end-to-end (folded then deletes the
+          # branch, regens deps artifacts). enable under XPRO_TOKEN, not
+          # GITHUB_TOKEN — a merge by github-actions[bot] emits a pull_request
+          # event that does not trigger workflows, so folded would never run
+          MERGE_TOKEN="${{ secrets.XPRO_TOKEN || '' }}"
+          [ -n "${MERGE_TOKEN}" ] || echo "::warning::secrets.XPRO_TOKEN not set — auto-merge will run as github-actions; folded won't self-trigger (delete pin branch + regen buildpro deps manually)"
+          GH_TOKEN="${MERGE_TOKEN:-${GH_TOKEN}}" gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
             && echo "auto-merge enabled on ${PR}" \
             || echo "::warning::could not enable auto-merge (repo may not allow it)"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
