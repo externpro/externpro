@@ -267,21 +267,31 @@ jobs:
             exit 0
           fi
           DISPATCHED=""
+          FAILED=""
           while read -r pkg repo; do
             [ -n "${pkg}" ] || continue
             if [ -z "${repo}" ]; then
               echo "::warning::no REPO found for ${pkg} — skipping dispatch"
               continue
             fi
-            OPEN=$(GH_TOKEN="${PTOKEN}" gh pr list -R "${repo}" --head xpsyncWorkflow --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)
+            OPEN=$(GH_TOKEN="${PTOKEN}" gh pr list -R "${repo}" --state open --json headRefName,number --jq '.[] | select(.headRefName | startswith("xpsync-")) | .number' 2>/dev/null | head -1 || true)
             if [ -n "${OPEN}" ]; then
               echo "${pkg}: sync PR #${OPEN} already open — skipping dispatch"
               continue
             fi
-            GH_TOKEN="${PTOKEN}" gh workflow run xpsync.yml -R "${repo}" -f "target_ref=cascade/${ANCHOR}" -f release_tag=true \
-              && { echo "dispatched xpsync on ${repo} (target_ref=cascade/${ANCHOR}, release_tag=true)"; DISPATCHED="${DISPATCHED} ${pkg}(${repo})"; }
+            # a repo whose deployed xpsync.yml predates the target_ref/
+            # release_tag inputs 422s — fail this repo, not the whole wave;
+            # a plain sync run deploys the modern caller
+            if GH_TOKEN="${PTOKEN}" gh workflow run xpsync.yml -R "${repo}" -f "target_ref=cascade/${ANCHOR}" -f release_tag=true; then
+              echo "dispatched xpsync on ${repo} (target_ref=cascade/${ANCHOR}, release_tag=true)"
+              DISPATCHED="${DISPATCHED} ${pkg}(${repo})"
+            else
+              echo "::warning::could not dispatch xpsync on ${repo} — deployed xpsync.yml may predate target_ref/release_tag inputs (merge a plain sync PR first)"
+              FAILED="${FAILED} ${pkg}(${repo})"
+            fi
           done < ready.txt
           [ -z "${DISPATCHED}" ] || gh issue comment "${ISSUE}" --body "dispatched dependent syncs:${DISPATCHED} (target_ref=\`cascade/${ANCHOR}\`)"
+          [ -z "${FAILED}" ] || gh issue comment "${ISSUE}" --body "::warning:: could not dispatch:${FAILED} — run a plain \`xpsync\` on each to deploy the modern caller, then they'll dispatch on the next coordinator run"
       -
         name: Auto-publish dependent drafts
         if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
