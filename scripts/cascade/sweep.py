@@ -4,7 +4,9 @@
 # wavefront — an active cascade's last pin commit, a leaf's pin-PR
 # freshness — never on issue chatter (incl. this sweep's own comments).
 # Stale issues get a single rolling status comment (upserted in place via
-# a <!-- cascade-sweep --> marker) naming the actual blockers.
+# a <!-- cascade-sweep --> marker) naming the actual blockers, and their
+# externpro<yy> project Status flips to On Hold (back to In Progress when
+# the wavefront moves again).
 #
 # env: GITHUB_REPOSITORY (owner/repo, set by Actions), PTOKEN (XPRO_TOKEN —
 # optional; member-repo sync-PR checks degrade gracefully without it),
@@ -65,14 +67,40 @@ def upsert(num, body):
 
 issues = ghj(['issue', 'list', '-R', REPO, '--state', 'open',
               '--search', 'cascade: in:title', '--limit', '30',
-              '--json', 'number,title']) or []
+              '--json', 'number,title,id']) or []
 refs = ghj(['api', 'repos/%s/git/matching-refs/heads/cascade' % REPO]) or []
 active = {r['ref'].split('refs/heads/cascade/')[-1] for r in refs}
 repos = dict(re.findall(r'set\(xp_([^\s)]+)\s+REPO\s+github\.com/([^\s)]+)',
                         gh_content('cmake/pros.cmake')))
 
+# project externpro<yy>: Status flips to On Hold when an issue stalls and
+# back to In Progress on recovery — project.py owns the board mechanics
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project
+PROJ = project.fetch_board() if PT else None
+if PT and not PROJ:
+    print('::warning::project %s not found/reachable — Status flips skipped '
+          '(token lacks project scope?)' % project.BOARD)
+
+
+def set_status(iid, optname):
+    item = (PROJ or ({}, {}, {}, {}))[3].get(iid)
+    if not item or item[1] == optname.lower():
+        return  # not on the board or already there
+    if DRY:
+        print('  would set project status → %s' % optname)
+        return
+    print('  project status → %s%s'
+          % (optname, '' if project.set_status(PROJ, iid, optname) else ' (failed)'))
+
+
+def unhold(iid):
+    if PROJ and (PROJ[3].get(iid) or ('', ''))[1] == 'on hold':
+        set_status(iid, 'in progress')
+
+
 for it in issues:
-    num, title = it['number'], it['title']
+    num, title, iid = it['number'], it['title'], it.get('id')
     a = title.split('cascade: ', 1)[-1].strip()
     if ' ' in a:
         continue  # feature issues share the prefix ("cascade: coordinator");
@@ -80,7 +108,10 @@ for it in issues:
     an = a.rsplit('-xpv', 1)[0] if '-xpv' in a else ''
     if a in active:
         cmts = ghj(['api', 'repos/%s/commits?sha=cascade/%s&per_page=1' % (REPO, a)]) or []
-        if not cmts or NOW - ts(cmts[0]['commit']['committer']['date']) < STALE:
+        if not cmts:
+            continue
+        if NOW - ts(cmts[0]['commit']['committer']['date']) < STALE:
+            unhold(iid)   # wavefront moved — clear any On Hold we set
             continue
         last = ts(cmts[0]['commit']['committer']['date'])
         lines = []
@@ -121,11 +152,14 @@ for it in issues:
             continue  # queued seed (drain's concern) or unparseable title
         last = ts(prs[0]['updatedAt'])
         if NOW - last < STALE:
+            unhold(iid)
             continue
         body = ('%s\n**sweep** — [`pin/%s` PR #%s](%s) has been open **%s** — auto-merge may not have engaged'
                 % (MARK, an, prs[0]['number'], prs[0]['url'], age_str(last)))
     if DRY:
         print('=== issue #%s (%s) ===\n%s\n' % (num, title, body))
+        set_status(iid, 'on hold')   # prints "would set"
     else:
         upsert(num, body)
+        set_status(iid, 'on hold')
         print('sweep: reported on issue #%s (%s)' % (num, title))

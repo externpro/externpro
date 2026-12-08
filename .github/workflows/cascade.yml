@@ -195,42 +195,9 @@ jobs:
           if [ -n "${MS}" ]; then
             gh issue edit "${NUM}" --milestone "${MS}" >/dev/null && echo "milestone: ${MS}"
           fi
-          # project externpro<yy>: GITHUB_TOKEN can't write org Projects v2,
-          # needs a PAT with project scope
-          YY=$(date -u +%y)
-          PTOKEN="${{ secrets.XPRO_TOKEN || '' }}"
-          if [ -z "${PTOKEN}" ]; then
-            echo "::warning::secrets.XPRO_TOKEN not set — skipping project add"
-          else
-            IID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${NUM}" --jq .node_id)
-            GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($o:String!){organization(login:$o){projectsV2(first:20){nodes{id title}}}}' \
-              -f o="${GITHUB_REPOSITORY%%/*}" >proj.json 2>proj.err || true
-            PID=$(jq -r --arg t "externpro${YY}" '.data.organization.projectsV2.nodes[]? | select(.title==$t) | .id' proj.json | head -1)
-            if [ -z "${PID}" ]; then
-              echo "::warning::could not add to project 'externpro${YY}' — gh output: $(head -3 proj.err | tr '\n' ' ')"
-            else
-              ITEM=$(GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' \
-                -f p="${PID}" -f c="${IID}" --jq '.data.addProjectV2ItemById.item.id // empty' 2>/dev/null || true)
-              if [ -z "${ITEM}" ]; then
-                echo "::warning::project add failed — token may lack project scope"
-              else
-                echo "project: externpro${YY}"
-                # set the item's Status to In Progress
-                GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($p:ID!){node(id:$p){...on ProjectV2{field(name:"Status"){...on ProjectV2SingleSelectField{id options{id name}}}}}}' \
-                  -f p="${PID}" >statusfield.json 2>/dev/null || true
-                FID=$(jq -r '.data.node.field.id // empty' statusfield.json)
-                OID=$(jq -r '.data.node.field.options[]? | select(.name | ascii_downcase == "in progress") | .id' statusfield.json | head -1)
-                if [ -z "${FID}" ] || [ -z "${OID}" ]; then
-                  echo "::warning::Status field or 'In Progress' option not found on externpro${YY}"
-                else
-                  GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' \
-                    -f p="${PID}" -f i="${ITEM}" -f f="${FID}" -f o="${OID}" >/dev/null 2>&1 \
-                    && echo "project status: In Progress" \
-                    || echo "::warning::could not set project Status"
-                fi
-              fi
-            fi
-          fi
+          # project externpro<yy>: add the issue + Status=In Progress
+          # (org Projects v2 writes need the PAT — degrades to warning)
+          PTOKEN="${{ secrets.XPRO_TOKEN || '' }}" python3 scripts/cascade/project.py "${NUM}" "In Progress"
           if [ "${{ steps.queue.outputs.queued }}" = "true" ]; then
             gh issue comment "${NUM}" --body "queued behind active \`cascade/${{ steps.queue.outputs.foreign }}\` — the drain recompute drives this seed after fold/abort"
           fi
@@ -684,26 +651,7 @@ jobs:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
         run: |
           set -euo pipefail
-          [ -n "${PTOKEN}" ] || { echo "::warning::secrets.XPRO_TOKEN not set — skipping Status update"; exit 0; }
-          NUM="${{ steps.foldinfo.outputs.num }}"
-          YY=$(date -u +%y)
-          IID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${NUM}" --jq .node_id)
-          PID=$(GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($o:String!){organization(login:$o){projectsV2(first:20){nodes{id title}}}}' \
-            -f o="${GITHUB_REPOSITORY%%/*}" --jq --arg t "externpro${YY}" '.data.organization.projectsV2.nodes[]? | select(.title==$t) | .id' 2>/dev/null | head -1)
-          [ -n "${PID}" ] || { echo "::warning::project externpro${YY} not found"; exit 0; }
-          GH_TOKEN="${PTOKEN}" gh api graphql -f query='query($p:ID!){node(id:$p){...on ProjectV2{items(first:100){nodes{id content{...on Issue{id}}}} field(name:"Status"){...on ProjectV2SingleSelectField{id options{id name}}}}}}' \
-            -f p="${PID}" >pj.json 2>/dev/null || true
-          ITEM=$(jq -r --arg iid "${IID}" '.data.node.items.nodes[]? | select(.content.id==$iid) | .id' pj.json | head -1)
-          FID=$(jq -r '.data.node.field.id // empty' pj.json)
-          OID=$(jq -r '.data.node.field.options[]? | select(.name | ascii_downcase == "done") | .id' pj.json | head -1)
-          if [ -z "${ITEM}" ] || [ -z "${FID}" ] || [ -z "${OID}" ]; then
-            echo "::warning::could not resolve project item/Status/Done — skipping"
-          else
-            GH_TOKEN="${PTOKEN}" gh api graphql -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' \
-              -f p="${PID}" -f i="${ITEM}" -f f="${FID}" -f o="${OID}" >/dev/null 2>&1 \
-              && echo "project status: Done" \
-              || echo "::warning::could not set project Status"
-          fi
+          python3 scripts/cascade/project.py "${{ steps.foldinfo.outputs.num }}" Done
       -
         name: Drain queued seeds
         env:

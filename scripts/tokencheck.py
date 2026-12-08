@@ -85,6 +85,14 @@ else:
             c, _ = status_of(path, PT)
             if c != 200:
                 problems.append('read probe failed on %s (`gh api %s` → HTTP %d)' % (desc, path, c))
+        # Projects v2 needs `project` scope — GITHUB_TOKEN can't write org
+        # projects and every board update degrades to a warning without it
+        r = gh(['api', 'graphql', '-f',
+                'query=query($o:String!){organization(login:$o){projectsV2(first:1){nodes{id}}}}',
+                '-f', 'o=' + REPO.split('/')[0]], token=PT)
+        if r.returncode != 0 or 'INSUFFICIENT_SCOPES' in r.stderr + r.stdout:
+            problems.append('Projects v2 probe failed — token lacks `project` scope '
+                            '(board Status updates degrade to warnings)')
         if not m:
             notes.append('write scopes (workflow dispatch, PR management) cannot be '
                          'verified without exercising them — assumed')
