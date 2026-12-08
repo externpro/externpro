@@ -65,6 +65,26 @@ jobs:
             echo "xpsync branch does not exist, staying on default branch"
           fi
       -
+        name: Prune merged/closed xpsync branches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.automation_token || github.token }}
+        run: |
+          set -euo pipefail
+          # xpsync-<run>-<attempt> PR heads survive their merge — drop any that
+          # no longer back an open PR. branches with no PR at all are in-flight
+          # (pushed but not yet PR'd) or pre-PR — leave them
+          for ref in $(git ls-remote --heads origin 'xpsync-*' | sed 's|.*refs/heads/||'); do
+            state=$(gh pr list --state all --head "${ref}" --json state --jq '.[0].state // empty' 2>/dev/null || true)
+            case "${state}" in
+              MERGED|CLOSED)
+                echo "deleting stale branch ${ref} (${state,,})"
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${ref}" --silent \
+                  || echo "::warning::could not delete ${ref}"
+                ;;
+            esac
+          done
+      -
         name: Create branch
         id: branch
         run: |
