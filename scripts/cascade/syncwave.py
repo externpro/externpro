@@ -200,9 +200,9 @@ def main():
     # wave baseline: reuse the sha pinned in the tracking issue (a wave
     # syncs to one externpro commit — later main commits don't re-orphan
     # merged members), else pin main now
-    url = ghj(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
-               '"sync wave:" in:title', '--json', 'url',
-               '--jq', '.[0].url // empty'])
+    url, _ = gh(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
+                 '"sync wave:" in:title', '--json', 'url',
+                 '--jq', '.[0].url // empty'])
     target_sha = None
     if os.environ.get('BASELINE'):
         # explicit -f baseline: resolve the ref/sha and re-pin the wave
