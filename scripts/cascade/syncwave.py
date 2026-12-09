@@ -27,6 +27,7 @@ REPO = os.environ.get('GITHUB_REPOSITORY') or sys.exit(
 PT = os.environ.get('PTOKEN') or None
 DRY = '--dry-run' in sys.argv
 AUTO_MERGE = os.environ.get('AUTO_MERGE') == 'true'
+RETRY_MACOS = os.environ.get('RETRY_MACOS') == 'true'
 PACE = int(os.environ.get('DISPATCH_PACE_SECONDS', '20'))
 MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN', '15'))
 NOW = datetime.now(timezone.utc)
@@ -111,6 +112,20 @@ def classify(repo, pr):
         return 'in-flight', summary, ''
     if mp + mc:
         if age >= MACOS_MIN:
+            # -f retry_macos: re-run failed jobs on the cancelled macos run
+            # (same as the UI button) instead of waiving — paced like
+            # dispatches so a fleet of retries isn't a fresh burst
+            if mc and cancelled_run and RETRY_MACOS:
+                if not DRY and PT:
+                    _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'],
+                               token=PT)
+                    if rc == 0:
+                        time.sleep(PACE)
+                        return 'in-flight', summary, \
+                            f're-queued cancelled macos run {cancelled_run}'
+                    return 'waivable', summary, 'macos re-queue failed — still waivable'
+                return 'waivable', summary, \
+                    f'would re-queue macos run {cancelled_run} (retry_macos)'
             return 'waivable', summary, f'macos checks never green after {age}m'
         if mc and cancelled_run and PT and not DRY:
             _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'], token=PT)

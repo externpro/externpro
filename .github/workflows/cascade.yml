@@ -32,6 +32,11 @@ on:
         required: false
         type: string
         default: '20'
+      retry_macos:
+        description: 'sync wave: re-run failed jobs on cancelled macos runs instead of waiving'
+        required: false
+        type: boolean
+        default: false
   repository_dispatch:
     types: [cascade-seed]
   pull_request:
@@ -434,6 +439,7 @@ jobs:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
+          RETRY_MACOS: ${{ inputs.retry_macos }}
         run: python3 scripts/cascade/syncwave.py
   fold:
     if: github.event_name == 'workflow_dispatch' && (inputs.fold != '' || inputs.abort == true)
