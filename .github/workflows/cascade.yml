@@ -37,6 +37,10 @@ on:
         required: false
         type: boolean
         default: false
+      baseline:
+        description: 'sync wave: externpro ref/sha the fleet syncs to (default: main head at first run)'
+        required: false
+        type: string
   repository_dispatch:
     types: [cascade-seed]
   pull_request:
@@ -440,6 +444,7 @@ jobs:
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
           RETRY_MACOS: ${{ inputs.retry_macos }}
+          BASELINE: ${{ inputs.baseline }}
         run: python3 scripts/cascade/syncwave.py
   fold:
     if: github.event_name == 'workflow_dispatch' && (inputs.fold != '' || inputs.abort == true)

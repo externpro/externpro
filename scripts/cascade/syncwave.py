@@ -136,8 +136,10 @@ def classify(repo, pr):
     return 'ready', summary, ''
 
 
-def repo_state(repo, externpro_sha):
-    """→ dict(repo, state, url, checks, note)"""
+def repo_state(repo, target_sha):
+    """→ dict(repo, state, url, checks, note); synced = .externpro at or
+    past this wave's baseline, not latest main (the wave's target is pinned
+    at creation — externpro moving again doesn't re-orphan merged repos)"""
     prs = ghj(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '5',
                '--json', 'number,url,headRefName,mergeable,createdAt'], token=PT) or []
     pr = next((p for p in prs if p['headRefName'].startswith('xpsync-')), None)
@@ -155,17 +157,29 @@ def repo_state(repo, externpro_sha):
         return {'repo': repo, 'state': 'blocked', 'url': '', 'checks': '—',
                 'note': f'[sync failed]({run["url"]})'}
     gitlink = ghj(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
-    if gitlink and gitlink == externpro_sha:
+    if gitlink and gitlink != target_sha:
+        # is the repo's pinned sha at-or-past the wave baseline? compare
+        # inside externpro: 'behind'/'identical' → at-or-past → synced;
+        # 'ahead' (baseline ahead of pin) or 'diverged' → needs-dispatch
+        rel = ghj(['api', f'repos/{REPO}/compare/{gitlink}...{target_sha}',
+                   '--jq', '.status'], token=PT)
+        if rel in ('behind', 'identical'):
+            return {'repo': repo, 'state': 'synced', 'url': '', 'checks': '—', 'note': ''}
+        return {'repo': repo, 'state': 'needs-dispatch', 'url': '', 'checks': '—', 'note': ''}
+    if gitlink == target_sha:
         return {'repo': repo, 'state': 'synced', 'url': '', 'checks': '—', 'note': ''}
     return {'repo': repo, 'state': 'needs-dispatch', 'url': '', 'checks': '—',
             'note': 'legacy .devcontainer layout' if not gitlink else ''}
 
 
-def render(rows):
-    lines = ['A fleet `xpsync` wave: every catalog repo syncing to externpro '
-             '`main`, merging without `release:tag` — merges dead-end '
-             '(no tag, no build, no release). State re-derives on each '
-             '`cascade.yml` run with `-f seed=syncs`.', '',
+def render(rows, target_sha):
+    lines = [f'<!-- syncwave-target:{target_sha} -->', '',
+             'A fleet `xpsync` wave: every catalog repo syncing to externpro '
+             f'`{target_sha[:10]}` (the wave\'s pinned baseline — externpro '
+             '`main` moving again does not churn members), merging without '
+             '`release:tag` — merges dead-end (no tag, no build, no '
+             'release). State re-derives on each `cascade.yml` run with '
+             '`-f seed=syncs`.', '',
              f'_updated {NOW:%Y-%m-%d %H:%M} UTC_', '',
              '| repo | state | sync PR | checks | notes |',
              '|---|---|---|---|---|']
@@ -183,8 +197,27 @@ def render(rows):
 
 
 def main():
-    externpro_sha = ghj(['api', f'repos/{REPO}/commits/main', '--jq', '.sha'])
-    rows = [repo_state(r, externpro_sha) for r in catalog()]
+    # wave baseline: reuse the sha pinned in the tracking issue (a wave
+    # syncs to one externpro commit — later main commits don't re-orphan
+    # merged members), else pin main now
+    url = ghj(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
+               '"sync wave:" in:title', '--json', 'url',
+               '--jq', '.[0].url // empty'])
+    target_sha = None
+    if os.environ.get('BASELINE'):
+        # explicit -f baseline: resolve the ref/sha and re-pin the wave
+        target_sha, rc = gh(['api', f'repos/{REPO}/commits/{os.environ["BASELINE"]}',
+                             '--jq', '.sha'])
+        if rc != 0 or not target_sha:
+            sys.exit(f"could not resolve baseline '{os.environ['BASELINE']}'")
+    if url and not target_sha:
+        body, _ = gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
+                      '--json', 'body', '--jq', '.body'])
+        m = re.search(r'syncwave-target:([0-9a-f]{40})', body)
+        target_sha = m.group(1) if m else None
+    if not target_sha:
+        target_sha, _ = gh(['api', f'repos/{REPO}/commits/main', '--jq', '.sha'])
+    rows = [repo_state(r, target_sha) for r in catalog()]
 
     # dispatch the gaps (plain xpsync — any caller version), paced
     dispatched = []
@@ -222,15 +255,12 @@ def main():
         print('::warning::auto_merge requested but no PTOKEN — report only',
               file=sys.stderr)
 
-    table = render(rows)
+    table = render(rows, target_sha)
     print(table)
 
     # tracking issue: reuse the open 'sync wave:' issue, else create
     if DRY:
         return
-    url = ghj(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
-               '"sync wave:" in:title', '--json', 'url',
-               '--jq', '.[0].url // empty'])
     if not url:
         title = f'sync wave: catalog-{NOW:%y%m%d}'
         url, rc = gh(['issue', 'create', '-R', REPO, '--title', title,
