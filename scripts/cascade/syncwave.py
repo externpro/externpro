@@ -28,8 +28,9 @@ PT = os.environ.get('PTOKEN') or None
 DRY = '--dry-run' in sys.argv
 AUTO_MERGE = os.environ.get('AUTO_MERGE') == 'true'
 RETRY_MACOS = os.environ.get('RETRY_MACOS') == 'true'
-PACE = int(os.environ.get('DISPATCH_PACE_SECONDS', '20'))
-MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN', '15'))
+# inputs.* are empty strings (not unset) on non-dispatch events — `or`, not defaults
+PACE = int(os.environ.get('DISPATCH_PACE_SECONDS') or '20')
+MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN') or '15')
 NOW = datetime.now(timezone.utc)
 
 GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
