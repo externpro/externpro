@@ -192,7 +192,10 @@ def render(rows, target_sha):
                          f"| {EMOJI[r['state']]} {r['state']} "
                          f"| {pr} | {r['checks']} | {r['note']} |")
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
-    lines += ['', ' · '.join(f'{EMOJI[s]} {s}: {counts[s]}' for s in STATES)]
+    lines += ['', ' · '.join(f'{EMOJI[s]} {s}: {counts[s]}' for s in STATES), '',
+              '_re-run: comment `/syncs` on this issue — re-queues '
+              'cancelled macos builds; `/syncs merge` also merges '
+              'ready + waivable PRs_']
     return '\n'.join(lines)
 
 

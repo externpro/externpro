@@ -43,6 +43,8 @@ on:
         type: string
   repository_dispatch:
     types: [cascade-seed]
+  issue_comment:
+    types: [created]
   pull_request:
     types: [closed]
   schedule:
@@ -55,7 +57,7 @@ concurrency:
   queue: max
 jobs:
   coordinate:
-    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && inputs.seed != 'syncs' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && github.event_name != 'issue_comment' && inputs.seed != 'syncs' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -431,7 +433,13 @@ jobs:
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
   syncwave:
-    if: github.event_name == 'workflow_dispatch' && inputs.seed == 'syncs'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.seed == 'syncs') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request == null &&
+       startsWith(github.event.issue.title, 'sync wave:') &&
+       startsWith(github.event.comment.body, '/syncs') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -445,7 +453,15 @@ jobs:
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
           RETRY_MACOS: ${{ inputs.retry_macos }}
           BASELINE: ${{ inputs.baseline }}
-        run: python3 scripts/cascade/syncwave.py
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          if [ "${{ github.event_name }}" = "issue_comment" ]; then
+            # a comment means push the wave: re-queue starved macos jobs;
+            # `/syncs merge` also merges the ready + waivable set
+            export RETRY_MACOS=true
+            echo "${COMMENT}" | grep -qw merge && export AUTO_MERGE=true
+          fi
+          python3 scripts/cascade/syncwave.py
   fold:
     if: github.event_name == 'workflow_dispatch' && (inputs.fold != '' || inputs.abort == true)
     runs-on: ubuntu-latest
