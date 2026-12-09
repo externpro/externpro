@@ -81,12 +81,26 @@ def age_min(iso):
         return 0
 
 
+def pr_checks(repo, sha):
+    """latest check run per name on the head sha — `gh pr checks` only
+    sees check suites GitHub linked to the PR (pull_request/push events);
+    a dispatch-triggered rebuild still covers the commit, and the wave
+    only cares that the sha has CI coverage"""
+    crs = (ghj(['api', f'repos/{repo}/commits/{sha}/check-runs'
+                '?filter=latest&per_page=100'], token=PT) or {}) \
+        .get('check_runs', [])
+    return [{'name': c['name'],
+             'state': ((c['conclusion'] or '') if c['status'] == 'completed'
+                       else c['status'] or 'queued').upper(),
+             'link': c.get('html_url') or ''}
+            for c in crs]
+
+
 def classify(repo, pr):
     """open sync PR → (state, checks-summary, note)"""
     if pr.get('mergeable') == 'CONFLICTING':
         return 'blocked', '—', 'CONFLICTING — needs a re-sync or manual rebase'
-    checks = ghj(['pr', 'checks', str(pr['number']), '-R', repo,
-                  '--json', 'name,state,link'], token=PT) or []
+    checks = pr_checks(repo, pr['headRefOid'])
     p = q = mp = mc = f = 0
     cancelled_run = None
     for c in checks:
