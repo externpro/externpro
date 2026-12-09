@@ -16,6 +16,8 @@
 # a cancelled macos run is re-queued once while the PR is young.
 # stuck = no check runs at all past MACOS_TIMEOUT_MIN — a queued workflow
 # run that never produced jobs, or nothing ever triggered; never merges.
+# needs-dispatch includes repos whose last sync run failed — a retry
+# resumes on the repo's xpsync branch and picks up fixes committed there.
 #
 # env: GITHUB_REPOSITORY (owner/repo), PTOKEN (XPRO_TOKEN — member-repo
 # dispatch/merge/checks; degrades to report-only without it), AUTO_MERGE,
@@ -190,8 +192,13 @@ def repo_state(repo, target_sha):
         return {'repo': repo, 'state': 'in-flight', 'url': '', 'checks': '—',
                 'note': f'[sync running]({run["url"]})'}
     if run.get('conclusion') == 'failure':
-        return {'repo': repo, 'state': 'blocked', 'url': '', 'checks': '—',
-                'note': f'[sync failed]({run["url"]})'}
+        # a failed sync run retries like a never-synced repo: its only
+        # retry path is another dispatch, and xpsync resumes on the
+        # repo's xpsync branch so a fix committed there is picked up;
+        # a failing sync-PR build re-triggers itself on push, so it
+        # stays blocked pending that fix — no dispatch needed
+        return {'repo': repo, 'state': 'needs-dispatch', 'url': '', 'checks': '—',
+                'note': f'last [sync failed]({run["url"]})'}
     gitlink = ghj(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
     if gitlink and gitlink != target_sha:
         # is the repo's pinned sha at-or-past the wave baseline? compare
@@ -264,9 +271,12 @@ def main():
         for r in rows:
             if r['state'] != 'needs-dispatch':
                 continue
+            prior = r['note']
             _, rc = gh(['workflow', 'run', 'xpsync.yml', '-R', r['repo']], token=PT)
             r['state'] = 'dispatched'
             r['note'] = 'xpsync dispatched' if rc == 0 else 'dispatch FAILED'
+            if prior:
+                r['note'] += f' — {prior}'
             dispatched.append(r['repo'])
             if PACE:
                 time.sleep(PACE)
@@ -274,7 +284,8 @@ def main():
         for r in rows:
             if r['state'] == 'needs-dispatch':
                 r['note'] = ('no XPRO_TOKEN — dispatch manually'
-                             if not DRY else 'would dispatch xpsync')
+                             if not DRY else 'would dispatch xpsync') \
+                    + (f' — {r["note"]}' if r['note'] else '')
 
     # merge the ready set under auto_merge
     if AUTO_MERGE and PT and not DRY:
