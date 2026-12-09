@@ -159,7 +159,8 @@ def render(rows):
             if r['state'] != s:
                 continue
             pr = f"[#{r['num']}]({r['url']})" if r['url'] else '—'
-            lines.append(f"| {r['repo']} | {EMOJI[r['state']]} {r['state']} "
+            lines.append(f"| [{r['repo']}](https://github.com/{r['repo']}) "
+                         f"| {EMOJI[r['state']]} {r['state']} "
                          f"| {pr} | {r['checks']} | {r['note']} |")
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
     lines += ['', ' · '.join(f'{EMOJI[s]} {s}: {counts[s]}' for s in STATES)]
@@ -221,14 +222,22 @@ def main():
                       '--body', table], check=False)
         if rc != 0:
             sys.exit(f'could not create tracking issue: {url}')
-        num = url.rsplit('/', 1)[-1]
         print(f'created tracking issue {url}')
-        subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
-                        '--add-label', 'cascade'],
-                       capture_output=True)
     else:
-        num = url.rsplit('/', 1)[-1]
         print(f'updating tracking issue {url}')
+    num = url.rsplit('/', 1)[-1]
+    # same dressing as cascade tracking issues: label, milestone (lowest
+    # open NN.NN), externpro<yy> project + Status=In Progress
+    subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
+                    '--add-label', 'cascade'], capture_output=True)
+    titles = [m['title'] for m in (ghj(['api', f'repos/{REPO}/milestones?state=open']) or [])
+              if re.fullmatch(r'\d+\.\d+', m['title'])]
+    if titles:
+        subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO, '--milestone',
+                        min(titles, key=lambda t: tuple(map(int, t.split('.'))))],
+                       capture_output=True)
+    subprocess.run([sys.executable, 'scripts/cascade/project.py', num,
+                    'In Progress'], capture_output=True)
     with open('/tmp/syncwave.md', 'w') as fh:
         fh.write(table)
     subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
