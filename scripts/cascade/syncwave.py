@@ -88,6 +88,10 @@ def age_min(iso):
         return 0
 
 
+def run_md(repo, run_id):
+    return f'[run {run_id}](https://github.com/{repo}/actions/runs/{run_id})'
+
+
 def pr_checks(repo, sha):
     """latest check run per name on the head sha — `gh pr checks` only
     sees check suites GitHub linked to the PR (pull_request/push events);
@@ -165,15 +169,15 @@ def classify(repo, pr):
                     if rc == 0:
                         time.sleep(PACE)
                         return 'in-flight', summary, \
-                            f're-queued cancelled macos run {cancelled_run}'
+                            're-queued cancelled macos ' + run_md(repo, cancelled_run)
                     return 'waivable', summary, 'macos re-queue failed — still waivable'
                 return 'waivable', summary, \
-                    f'would re-queue macos run {cancelled_run} (retry_macos)'
+                    f'would re-queue macos {run_md(repo, cancelled_run)} (retry_macos)'
             return 'waivable', summary, f'macos checks never green after {age}m'
         if mc and cancelled_run and PT and not DRY:
             _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'], token=PT)
-            note = f'macos cancelled — re-queued run {cancelled_run}' if rc == 0 \
-                else 'macos cancelled — rerun failed; waives at timeout'
+            note = f'macos cancelled — re-queued {run_md(repo, cancelled_run)}' \
+                if rc == 0 else 'macos cancelled — rerun failed; waives at timeout'
             return 'in-flight', summary, note
         return 'in-flight', summary, f'only macos outstanding ({age}m < {MACOS_MIN}m)'
     return 'ready', summary, ''
