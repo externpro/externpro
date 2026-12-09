@@ -9,10 +9,13 @@
 # no release). AUTO_MERGE merges ready/waivable PRs (--merge --delete-branch)
 # under PTOKEN.
 #
-# states: synced | ready | waivable | in-flight | blocked | needs-dispatch
+# states: synced | ready | waivable | in-flight | stuck | blocked |
+# needs-dispatch
 # waivable = only macos checks outstanding past MACOS_TIMEOUT_MIN — the
 # hosted-runner capacity kill (queued ~15m then CANCELLED with zero steps);
 # a cancelled macos run is re-queued once while the PR is young.
+# stuck = no check runs at all past MACOS_TIMEOUT_MIN — a queued workflow
+# run that never produced jobs, or nothing ever triggered; never merges.
 #
 # env: GITHUB_REPOSITORY (owner/repo), PTOKEN (XPRO_TOKEN — member-repo
 # dispatch/merge/checks; degrades to report-only without it), AUTO_MERGE,
@@ -36,10 +39,11 @@ NOW = datetime.now(timezone.utc)
 GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
 FAILED = {'FAILURE', 'CANCELLED', 'ERROR', 'STARTUP_FAILURE', 'TIMED_OUT',
           'ACTION_REQUIRED', 'STALE'}
-STATES = ['blocked', 'dispatched', 'needs-dispatch', 'in-flight',
+STATES = ['blocked', 'stuck', 'dispatched', 'needs-dispatch', 'in-flight',
           'waivable', 'ready', 'synced']
 EMOJI = {'synced': '✅', 'ready': '🟢', 'waivable': '🟡', 'in-flight': '🔵',
-         'blocked': '🔴', 'needs-dispatch': '⚪', 'dispatched': '🟣'}
+         'stuck': '🔴', 'blocked': '🔴', 'needs-dispatch': '⚪',
+         'dispatched': '🟣'}
 
 
 def gh(args, token=None, check=False):
@@ -107,6 +111,18 @@ def classify(repo, pr):
         + (f', {f} failed' if f else '') if total else 'no checks'
     age = age_min(pr.get('createdAt'))
     url = pr['url']
+    if not checks:
+        if age < MACOS_MIN:
+            return 'in-flight', summary, 'no checks yet'
+        # zombie — a queued workflow run that never produced jobs, or
+        # nothing ever triggered; must NOT merge (no CI coverage)
+        wr = (ghj(['api', f'repos/{repo}/actions/runs'
+                   f'?head_sha={pr["headRefOid"]}&per_page=5'], token=PT) or {}) \
+            .get('workflow_runs', [])
+        note = (f'[run {wr[0]["id"]}]({wr[0]["html_url"]}) {wr[0]["status"]} '
+                f'{age_min(wr[0]["created_at"])}m — no jobs'
+                if wr else 'no workflow runs triggered')
+        return 'stuck', summary, note
     if f:
         return 'blocked', summary, f'{f} check(s) failed'
     if q:
@@ -142,7 +158,7 @@ def repo_state(repo, target_sha):
     past this wave's baseline, not latest main (the wave's target is pinned
     at creation — externpro moving again doesn't re-orphan merged repos)"""
     prs = ghj(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '5',
-               '--json', 'number,url,headRefName,mergeable,createdAt'], token=PT) or []
+               '--json', 'number,url,headRefName,headRefOid,mergeable,createdAt'], token=PT) or []
     pr = next((p for p in prs if p['headRefName'].startswith('xpsync-')), None)
     if pr:
         state, summary, note = classify(repo, pr)
