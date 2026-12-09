@@ -48,14 +48,19 @@ EMOJI = {'synced': '✅', 'ready': '🟢', 'waivable': '🟡', 'in-flight': '�
          'dispatched': '🟣'}
 
 
-def gh(args, token=None, check=False):
+def gherr(args, token=None):
     env = dict(os.environ)
     if token:
         env['GH_TOKEN'] = token
     r = subprocess.run(['gh'] + args, capture_output=True, text=True, env=env)
-    if check and r.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)}: {r.stderr.strip()}")
-    return r.stdout.strip(), r.returncode
+    return r.stdout.strip(), r.stderr.strip(), r.returncode
+
+
+def gh(args, token=None, check=False):
+    out, err, rc = gherr(args, token)
+    if check and rc != 0:
+        raise RuntimeError(f"gh {' '.join(args)}: {err}")
+    return out, rc
 
 
 def ghj(args, token=None):
@@ -272,9 +277,15 @@ def main():
             if r['state'] != 'needs-dispatch':
                 continue
             prior = r['note']
-            _, rc = gh(['workflow', 'run', 'xpsync.yml', '-R', r['repo']], token=PT)
-            r['state'] = 'dispatched'
-            r['note'] = 'xpsync dispatched' if rc == 0 else 'dispatch FAILED'
+            _, err, rc = gherr(['workflow', 'run', 'xpsync.yml', '-R', r['repo']],
+                               token=PT)
+            if rc == 0:
+                r['state'] = 'dispatched'
+                r['note'] = 'xpsync dispatched'
+            else:
+                # stays needs-dispatch (retryable) — surface why
+                r['note'] = 'dispatch FAILED — ' \
+                    + (err.splitlines()[0] if err else f'rc={rc}')
             if prior:
                 r['note'] += f' — {prior}'
             dispatched.append(r['repo'])
