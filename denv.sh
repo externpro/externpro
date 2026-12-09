@@ -17,7 +17,7 @@ else
     BPROTAG=${BPROTAG_DEFAULT}
   fi
 fi
-dkr="$(findVer 'FROM' .externpro/local.dockerfile)"
+dkr="$(findVer '^FROM ' .externpro/local.dockerfile)"
 dkr=$(eval echo ${dkr}) # ${BPROPFX}/${BPROIMG}:${BPROTAG}
 hst=$(echo "${dkr}" | cut -d/ -f1) # ghcr.io
 rel=$(basename ${dkr}) # ${BPROIMG}:${BPROTAG}
