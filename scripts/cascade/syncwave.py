@@ -119,9 +119,14 @@ def classify(repo, pr):
         wr = (ghj(['api', f'repos/{repo}/actions/runs'
                    f'?head_sha={pr["headRefOid"]}&per_page=5'], token=PT) or {}) \
             .get('workflow_runs', [])
+        # GitHub force-disables Actions on forks (upstream scheduled CI) —
+        # the run records queued but never schedules; rest lies (enabled:
+        # true) so hint at the probable cause instead of asserting it
+        fork = ' — repo is a fork; Actions may be disabled' if ghj(
+            ['api', f'repos/{repo}', '--jq', '.fork'], token=PT) else ''
         note = (f'[run {wr[0]["id"]}]({wr[0]["html_url"]}) {wr[0]["status"]} '
-                f'{age_min(wr[0]["created_at"])}m — no jobs'
-                if wr else 'no workflow runs triggered')
+                f'{age_min(wr[0]["created_at"])}m — no jobs{fork}'
+                if wr else f'no workflow runs triggered{fork}')
         return 'stuck', summary, note
     if f:
         return 'blocked', summary, f'{f} check(s) failed'
