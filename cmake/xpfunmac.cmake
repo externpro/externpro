@@ -2520,7 +2520,10 @@ endfunction()
 #   xpPrebuiltComponent(<name> TYPE <type>
 #     [LOCATION <path>]        # path relative to package root; required unless
 #                              # TYPE is interface; for TYPE executable the
-#                              # CMAKE_EXECUTABLE_SUFFIX is appended
+#                              # CMAKE_EXECUTABLE_SUFFIX is appended; also the
+#                              # fallback for configs without LOCATION_<CONFIG>
+#     [LOCATION_<CONFIG> <path>] # per-config location (e.g. LOCATION_DEBUG) —
+#                              # emitted as IMPORTED_LOCATION_<CONFIG>
 #     [IMPLIB_LOCATION <path>] # import library path for TYPE dylib
 #     [INCLUDES <dir>...]      # include dirs relative to package root
 #     [LINK_LANGUAGES <l>...]  # e.g. c cxx
@@ -2535,12 +2538,14 @@ macro(xpPrebuiltComponent name)
 endmacro()
 
 # Consume prebuilt component specs declared via xpPrebuiltComponent() and
-# generate both representations:
+# generate all representations:
 #   outScript: cmake code defining IMPORTED targets, for the use script
 #   outCpsComps: JSON fragment for the "components" object of a .cps file
+#   outCpsCfgs: flat list of <cfg>;<json-fragment> pairs — one fragment per
+#     LOCATION_<CONFIG>, for the <pkg>@<cfg>.cps appendix files
 # COMPONENTS is a list of component names; each component's spec is read from
 # the XP_PREBUILT_COMPONENT_<name> variable (visible via dynamic scope)
-function(ipProcessPrebuiltComponents outScript outCpsComps)
+function(ipProcessPrebuiltComponents outScript outCpsComps outCpsCfgs)
   set(oneValueArgs NAMESPACE)
   set(multiValueArgs COMPONENTS)
   cmake_parse_arguments(P "" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
@@ -2565,7 +2570,20 @@ function(ipProcessPrebuiltComponents outScript outCpsComps)
     elseif(NOT DEFINED C_LOCATION)
       message(FATAL_ERROR "xpPrebuiltComponent(${C_NAME}): LOCATION is required for TYPE ${C_TYPE}")
     endif()
-    if(DEFINED C_LOCATION OR DEFINED C_IMPLIB_LOCATION OR DEFINED C_INCLUDES)
+    # per-config locations: LOCATION_<CONFIG> <path> pairs arrive unparsed
+    # (cmake_parse_arguments has no wildcard keys)
+    set(_cfgLocs)
+    set(_unparsed ${C_UNPARSED_ARGUMENTS})
+    while(_unparsed)
+      list(POP_FRONT _unparsed _key)
+      if(_key MATCHES "^LOCATION_([A-Za-z]+)$")
+        string(TOUPPER "${CMAKE_MATCH_1}" _cfg)
+        list(POP_FRONT _unparsed _path)
+        list(APPEND _cfgLocs ${_cfg} ${_path})
+      endif()
+    endwhile()
+    if(DEFINED C_LOCATION OR DEFINED C_IMPLIB_LOCATION OR DEFINED C_INCLUDES
+        OR _cfgLocs)
       set(_needRoot TRUE)
     endif()
     set(_loc ${C_LOCATION})
@@ -2635,6 +2653,43 @@ function(ipProcessPrebuiltComponents outScript outCpsComps)
     if(DEFINED C_IMPLIB_LOCATION)
       string(APPEND _propsStr "    IMPORTED_IMPLIB \"\${PKG_ROOTDIR}/${C_IMPLIB_LOCATION}\"\n")
     endif()
+    if(_cfgLocs)
+      set(_cfgNames)
+      list(LENGTH _cfgLocs _n)
+      math(EXPR _last "${_n} - 1")
+      foreach(i RANGE 0 ${_last} 2)
+        math(EXPR _j "${i} + 1")
+        list(GET _cfgLocs ${i} _cfg)
+        list(GET _cfgLocs ${_j} _path)
+        list(APPEND _cfgNames ${_cfg})
+        string(APPEND _propsStr
+          "    IMPORTED_LOCATION_${_cfg} \"\${PKG_ROOTDIR}/${_path}\"\n"
+          )
+        if(C_LINK_LANGUAGES)
+          string(APPEND _propsStr
+            "    IMPORTED_LINK_INTERFACE_LANGUAGES_${_cfg} \"${C_LINK_LANGUAGES}\"\n"
+            )
+        endif()
+        # per-config .cps appendix fragment (matches install(PACKAGE_INFO)'s
+        # <pkg>@<cfg>.cps shape: location + link_languages only)
+        set(_cj "{}")
+        string(JSON _cj SET ${_cj} location "\"@prefix@/${_path}\"")
+        if(C_LINK_LANGUAGES)
+          set(_arr)
+          foreach(l ${C_LINK_LANGUAGES})
+            list(APPEND _arr "\"${l}\"")
+          endforeach()
+          list(JOIN _arr ", " _arrStr)
+          string(JSON _cj SET ${_cj} link_languages "[${_arrStr}]")
+        endif()
+        string(REPLACE "\n" "\n    " _cj "${_cj}")
+        list(APPEND _cpsCfgPairs ${_cfg} "    \"${C_NAME}\" :\n    ${_cj}")
+      endforeach()
+      list(JOIN _cfgNames " " _cfgNamesStr)
+      string(APPEND _propsStr
+        "    IMPORTED_CONFIGURATIONS \"${_cfgNamesStr}\"\n"
+        )
+    endif()
     if(C_LINK_LANGUAGES)
       string(APPEND _propsStr "    IMPORTED_LINK_INTERFACE_LANGUAGES \"${C_LINK_LANGUAGES}\"\n")
     endif()
@@ -2665,17 +2720,20 @@ function(ipProcessPrebuiltComponents outScript outCpsComps)
   list(JOIN _cpsComps ",\n" _cpsCompsJson)
   set(${outScript} "${_script}" PARENT_SCOPE)
   set(${outCpsComps} "${_cpsCompsJson}" PARENT_SCOPE)
+  set(${outCpsCfgs} "${_cpsCfgPairs}" PARENT_SCOPE)
 endfunction()
 
 # Write a CPS (.cps) file describing pre-built components.
 # Used when there is no export set for install(PACKAGE_INFO) to consume,
-# e.g. repackaged binaries (XPDIFF "bin") built elsewhere. Emits a single
-# config-agnostic file (no per-configuration @<config>.cps appendices).
+# e.g. repackaged binaries (XPDIFF "bin") built elsewhere.
 # COMPONENTS_JSON is a fragment like '"comp" : {...},\n"comp2" : {...}'
-# generated by ipProcessPrebuiltComponents.
+# generated by ipProcessPrebuiltComponents. CONFIGS_JSON is its flat list of
+# <cfg>;<json-fragment> pairs — one <name>@<cfg>.cps appendix is written per
+# unique cfg (install(PACKAGE_INFO)'s per-configuration shape); the appendix
+# paths are returned in IP_CPS_CONFIG_FILES for install().
 function(ipWriteCpsFile out_file)
   set(oneValueArgs NAME VERSION CPS_PATH COMPONENTS_JSON DESCRIPTION HOMEPAGE_URL LICENSE)
-  set(multiValueArgs DEFAULT_COMPONENTS)
+  set(multiValueArgs DEFAULT_COMPONENTS CONFIGS_JSON)
   cmake_parse_arguments(C "" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
   foreach(arg NAME COMPONENTS_JSON)
     if(NOT DEFINED C_${arg} OR "${C_${arg}}" STREQUAL "")
@@ -2726,6 +2784,41 @@ function(ipWriteCpsFile out_file)
     "  \"name\" : \"${C_NAME}\"${optJson}\n"
     "}\n"
     )
+  # per-config appendix files (<name>@<cfg>.cps) — a fragment carries a
+  # component's config-specific attrs (location, link_languages)
+  set(IP_CPS_CONFIG_FILES)
+  if(C_CONFIGS_JSON)
+    set(_cfgList)
+    set(_pairs ${C_CONFIGS_JSON})
+    while(_pairs)
+      list(POP_FRONT _pairs _cfg _frag)
+      list(APPEND _cfgList ${_cfg})
+      list(APPEND _cfgComps_${_cfg} "${_frag}")
+    endwhile()
+    list(REMOVE_DUPLICATES _cfgList)
+    foreach(_cfg ${_cfgList})
+      list(JOIN _cfgComps_${_cfg} ",\n" _compsJson)
+      string(TOLOWER ${_cfg} _lcCfg)
+      string(SUBSTRING ${_cfg} 0 1 _c1)
+      string(TOUPPER ${_c1} _c1)
+      string(SUBSTRING ${_cfg} 1 -1 _rest)
+      string(TOLOWER ${_rest} _rest)
+      set(_cfgFile)
+      string(REGEX REPLACE "\\.cps$" "@${_lcCfg}.cps" _cfgFile "${out_file}")
+      file(WRITE ${_cfgFile}
+        "{\n"
+        "  \"components\" :\n"
+        "  {\n"
+        "${_compsJson}\n"
+        "  },\n"
+        "  \"configuration\" : \"${_c1}${_rest}\",\n"
+        "  \"name\" : \"${C_NAME}\"\n"
+        "}\n"
+        )
+      list(APPEND IP_CPS_CONFIG_FILES ${_cfgFile})
+    endforeach()
+  endif()
+  set(IP_CPS_CONFIG_FILES ${IP_CPS_CONFIG_FILES} PARENT_SCOPE)
 endfunction()
 
 # Declare an ALIAS for a component target, emitted into the generated use
@@ -2917,7 +3010,7 @@ function(xpExternPackage)
   string(TOLOWER ${P_REPO_NAME} lcRepoName)
   # prebuilt components (binaries built elsewhere, e.g. XPDIFF "bin")
   if(XP_PREBUILT_COMPONENTS)
-    ipProcessPrebuiltComponents(PREBUILT CPS_COMPONENTS_JSON
+    ipProcessPrebuiltComponents(PREBUILT CPS_COMPONENTS_JSON CPS_CONFIGS_JSON
       NAMESPACE ${P_NAMESPACE} COMPONENTS ${XP_PREBUILT_COMPONENTS}
       )
   endif()
@@ -3131,9 +3224,12 @@ function(xpExternPackage)
       NAME ${P_REPO_NAME}
       CPS_PATH "@prefix@/${CMAKE_INSTALL_CPSDIR}"
       COMPONENTS_JSON "${CPS_COMPONENTS_JSON}" ${xpDefaultComponents}
+      CONFIGS_JSON "${CPS_CONFIGS_JSON}"
       ${xpInfoVersion} ${xpInfoDesc} ${xpInfoHome} ${xpInfoLicense}
       )
-    install(FILES ${_cpsFile} DESTINATION ${CMAKE_INSTALL_CPSDIR} ${XP_COMPONENT})
+    install(FILES ${_cpsFile} ${IP_CPS_CONFIG_FILES}
+      DESTINATION ${CMAKE_INSTALL_CPSDIR} ${XP_COMPONENT}
+      )
   elseif(DEFINED P_EXPORT AND XP_PREBUILT_COMPONENTS)
     message(AUTHOR_WARNING "xpExternPackage: prebuilt components"
       " (xpPrebuiltComponent or deprecated EXE_PATH) with EXPORT are not"
