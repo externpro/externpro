@@ -256,7 +256,8 @@ def render(rows, target_sha):
 def main():
     # wave baseline: reuse the sha pinned in the tracking issue (a wave
     # syncs to one externpro commit — later main commits don't re-orphan
-    # merged members), else pin main now
+    # merged members), else recover it from an in-flight sync PR, else
+    # pin main now
     url, _ = gh(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
                  '"sync wave:" in:title', '--json', 'url',
                  '--jq', '.[0].url // empty'])
@@ -273,6 +274,26 @@ def main():
         m = re.search(r'syncwave-target:([0-9a-f]{40})', body)
         target_sha = m.group(1) if m else None
     if not target_sha:
+        # an already-dispatched sync PR's .externpro gitlink records what the
+        # wave actually synced to — pinning current main instead would mark
+        # every merged member behind the baseline if main moved between
+        # dispatching and this run
+        for r in catalog():
+            prs = ghj(['pr', 'list', '-R', r, '--state', 'open', '--limit', '5',
+                       '--json', 'headRefName'], token=PT) or []
+            br = next((p['headRefName'] for p in prs
+                       if p['headRefName'].startswith('xpsync-')), None)
+            if not br:
+                continue
+            target_sha = ghj(['api', f'repos/{r}/contents/.externpro?ref={br}',
+                              '--jq', '.sha'], token=PT)
+            if target_sha:
+                print(f'wave baseline {target_sha[:10]} adopted from '
+                      f'{r} {br}', flush=True)
+                break
+    if not target_sha:
+        # no syncs in flight — pin main; the dispatches below run after the
+        # pin so every member lands at-or-past it
         target_sha, _ = gh(['api', f'repos/{REPO}/commits/main', '--jq', '.sha'])
     rows = []
     for r in catalog():
