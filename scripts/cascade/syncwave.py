@@ -274,7 +274,11 @@ def main():
         target_sha = m.group(1) if m else None
     if not target_sha:
         target_sha, _ = gh(['api', f'repos/{REPO}/commits/main', '--jq', '.sha'])
-    rows = [repo_state(r, target_sha) for r in catalog()]
+    rows = []
+    for r in catalog():
+        row = repo_state(r, target_sha)
+        print(f'{row["repo"]}: {row["state"]}', flush=True)
+        rows.append(row)
 
     # dispatch the gaps (plain xpsync — any caller version), paced
     dispatched = []
@@ -294,6 +298,8 @@ def main():
                     + (err.splitlines()[0] if err else f'rc={rc}')
             if prior:
                 r['note'] += f' — {prior}'
+            print(f'{"dispatched" if rc == 0 else "dispatch failed"} '
+                  f'{r["repo"]}', flush=True)
             dispatched.append(r['repo'])
             if PACE:
                 time.sleep(PACE)
@@ -320,6 +326,8 @@ def main():
                              if waived else 'merged')
             else:
                 r['note'] = f'merge failed: {out or rc}'
+            print(f'{"merged" if rc == 0 else "merge failed"} '
+                  f'{r["repo"]}#{r["num"]}', flush=True)
             if MERGE_PACE:
                 time.sleep(MERGE_PACE)
     elif AUTO_MERGE:
