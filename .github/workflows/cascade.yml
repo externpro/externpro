@@ -32,6 +32,11 @@ on:
         required: false
         type: string
         default: '20'
+      merge_pace_seconds:
+        description: 'seconds to sleep between member-repo merges (0 = burst)'
+        required: false
+        type: string
+        default: '5'
       retry_macos:
         description: 'sync wave: re-run failed jobs on cancelled macos runs instead of waiving'
         required: false
@@ -460,6 +465,7 @@ jobs:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
+          MERGE_PACE_SECONDS: ${{ inputs.merge_pace_seconds }}
           RETRY_MACOS: ${{ inputs.retry_macos }}
           BASELINE: ${{ inputs.baseline }}
           COMMENT: ${{ github.event.comment.body }}

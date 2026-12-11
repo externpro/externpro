@@ -21,7 +21,8 @@
 #
 # env: GITHUB_REPOSITORY (owner/repo), PTOKEN (XPRO_TOKEN — member-repo
 # dispatch/merge/checks; degrades to report-only without it), AUTO_MERGE,
-# DISPATCH_PACE_SECONDS (default 20), MACOS_TIMEOUT_MIN (default 15).
+# DISPATCH_PACE_SECONDS (default 20), MERGE_PACE_SECONDS (default 5),
+# MACOS_TIMEOUT_MIN (default 15).
 # --dry-run prints the table without dispatching, merging, or writing issues.
 import base64, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
@@ -35,6 +36,7 @@ AUTO_MERGE = os.environ.get('AUTO_MERGE') == 'true'
 RETRY_MACOS = os.environ.get('RETRY_MACOS') == 'true'
 # inputs.* are empty strings (not unset) on non-dispatch events — `or`, not defaults
 PACE = int(os.environ.get('DISPATCH_PACE_SECONDS') or '20')
+MERGE_PACE = int(os.environ.get('MERGE_PACE_SECONDS') or '5')
 MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN') or '15')
 NOW = datetime.now(timezone.utc)
 
@@ -302,7 +304,9 @@ def main():
                              if not DRY else 'would dispatch xpsync') \
                     + (f' — {r["note"]}' if r['note'] else '')
 
-    # merge the ready set under auto_merge
+    # merge the ready set under auto_merge — gently paced (MERGE_PACE_SECONDS):
+    # wave merges fire no tag/build pipeline, but a rapid burst of mutating
+    # REST calls can trip GitHub secondary rate limits
     if AUTO_MERGE and PT and not DRY:
         for r in rows:
             if r['state'] not in ('ready', 'waivable'):
@@ -316,6 +320,8 @@ def main():
                              if waived else 'merged')
             else:
                 r['note'] = f'merge failed: {out or rc}'
+            if MERGE_PACE:
+                time.sleep(MERGE_PACE)
     elif AUTO_MERGE:
         print('::warning::auto_merge requested but no PTOKEN — report only',
               file=sys.stderr)
