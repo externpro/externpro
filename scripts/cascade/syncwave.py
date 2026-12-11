@@ -355,6 +355,25 @@ def main():
         print('::warning::auto_merge requested but no PTOKEN — report only',
               file=sys.stderr)
 
+    # sweep: delete the persistent xpsync branch once all its commits are
+    # in xpro — the per-run branch auto-deletes on merge but xpsync
+    # lingers; covers the auto-merges above and manual merges alike
+    if PT and not DRY:
+        for r in rows:
+            if r['state'] != 'synced':
+                continue
+            rel = ghj(['api', f'repos/{r["repo"]}/compare/xpro...xpsync',
+                       '--jq', '.status'], token=PT)
+            if rel not in ('behind', 'identical'):
+                continue
+            _, rc = gh(['api', f'repos/{r["repo"]}/git/refs/heads/xpsync',
+                        '-X', 'DELETE'], token=PT)
+            if rc == 0:
+                r['note'] = (r['note'] + ' · ' if r['note'] else '') \
+                    + 'xpsync branch deleted'
+            print(f'{"dropped" if rc == 0 else "could not drop"} '
+                  f'{r["repo"]} xpsync branch', flush=True)
+
     table = render(rows, target_sha)
     print(table)
 
