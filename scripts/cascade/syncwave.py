@@ -301,6 +301,11 @@ def main():
         print(f'{row["repo"]}: {row["state"]}', flush=True)
         rows.append(row)
 
+    # log the status table before the paced dispatch/merge loops so a run
+    # doesn't sit silent for ~25 min; re-rendered below for the issue PATCH
+    table = render(rows, target_sha)
+    print(table)
+
     # dispatch the gaps (plain xpsync — any caller version), paced
     dispatched = []
     if PT and not DRY:
@@ -374,8 +379,9 @@ def main():
             print(f'{"dropped" if rc == 0 else "could not drop"} '
                   f'{r["repo"]} xpsync branch', flush=True)
 
+    # merge/branch-drop notes landed after the printed table — re-render
+    # so the issue PATCH carries the final state
     table = render(rows, target_sha)
-    print(table)
 
     # tracking issue: reuse the open 'sync wave:' issue, else create
     if DRY:
