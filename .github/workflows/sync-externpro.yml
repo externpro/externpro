@@ -280,6 +280,18 @@ jobs:
             echo "PRESETS_EOF"
           } >> "$GITHUB_OUTPUT"
       -
+        name: Require xpbuild-status check on xpro
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ secrets.automation_token || '' }}
+        run: |
+          set -euo pipefail
+          # protection rides propagation — protect-xpro applies only when
+          # xpbuildstatus.yml is on xpro, so merged syncs assert it and
+          # every later sync re-asserts it (drift self-heals)
+          [ -n "${GH_TOKEN}" ] || { echo "::warning::automation_token unset — cannot set branch protection"; exit 0; }
+          python3 "${{ steps.migrate.outputs.submodule_path }}/scripts/protect-xpro.py" --apply "${GITHUB_REPOSITORY}"
+      -
         name: Create release-tag intent (if missing)
         id: release_intent
         if: ${{ always() }}

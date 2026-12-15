@@ -579,6 +579,12 @@ def main():
             if rc == 0:
                 r['state'] = 'synced'
                 r['note'] = 'merged'
+                # a merged sync PR may have just landed xpbuildstatus.yml
+                # on xpro — require its check before any later merge
+                # (protect-xpro audits first; no-op once required)
+                protect = os.path.join(os.path.dirname(__file__), '..', 'protect-xpro.py')
+                subprocess.run(['python3', protect, '--apply', r['repo']],
+                               env={**os.environ, 'GH_TOKEN': PT})
             else:
                 r['note'] = f'merge failed: {out or rc}'
             print(f'{"merged" if rc == 0 else "merge failed"} '
