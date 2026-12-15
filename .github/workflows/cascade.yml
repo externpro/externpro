@@ -66,6 +66,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      # the wave job consumes these — dispatching, merging, and the
+      # tracking table are delegated to catalog-wave.py
+      seed: ${{ steps.anchor.outputs.anchor }}
+      anchor: ${{ steps.anchor.outputs.anchor }}
+      issue: ${{ steps.issue.outputs.num }}
+      repos: ${{ steps.order.outputs.repos }}
     steps:
       - name: Resolve seed
         id: seed
@@ -162,9 +169,7 @@ jobs:
           set -euo pipefail
           cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${{ steps.anchor.outputs.anchor_name }}" > bo.json 2>/dev/null
           cat bo.json
-          actionable=$(python3 -c "import json; print(sum(len(l) for l in json.load(open('bo.json'))['levels']))")
-          echo "actionable=${actionable}" >> "$GITHUB_OUTPUT"
-          echo "affected (actionable) dependents: ${actionable}"
+          python3 scripts/cascade/order-repos.py | tee -a "$GITHUB_OUTPUT"
       -
         name: Serialize — queue behind an active cascade
         id: queue
@@ -271,49 +276,6 @@ jobs:
           git commit -F commitmsg.txt
           git push origin "cascade/${ANCHOR}"
       -
-        name: Dispatch ready dependents
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
-        env:
-          PTOKEN: ${{ secrets.XPRO_TOKEN }}
-        run: |
-          set -euo pipefail
-          ANCHOR="${{ steps.anchor.outputs.anchor }}"
-          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
-          ISSUE="${{ steps.issue.outputs.num }}"
-          git fetch origin >/dev/null
-          python3 scripts/cascade/ready.py "$ANCHOR" "$ANCHOR_NAME" > ready.txt
-          cat ready.txt
-          if [ -z "${PTOKEN:-}" ]; then
-            echo "::warning::secrets.XPRO_TOKEN not set — cannot dispatch dependent syncs"
-            exit 0
-          fi
-          DISPATCHED=""
-          FAILED=""
-          while read -r pkg repo; do
-            [ -n "${pkg}" ] || continue
-            if [ -z "${repo}" ]; then
-              echo "::warning::no REPO found for ${pkg} — skipping dispatch"
-              continue
-            fi
-            OPEN=$(GH_TOKEN="${PTOKEN}" gh pr list -R "${repo}" --state open --json headRefName,number --jq '.[] | select(.headRefName | startswith("xpsync-")) | .number' 2>/dev/null | head -1 || true)
-            if [ -n "${OPEN}" ]; then
-              echo "${pkg}: sync PR #${OPEN} already open — skipping dispatch"
-              continue
-            fi
-            # a repo whose deployed xpsync.yml predates the target_ref/
-            # release_tag inputs 422s — fail this repo, not the whole wave;
-            # a plain sync run deploys the modern caller
-            if GH_TOKEN="${PTOKEN}" gh workflow run xpsync.yml -R "${repo}" -f "target_ref=cascade/${ANCHOR}" -f release_tag=true; then
-              echo "dispatched xpsync on ${repo} (target_ref=cascade/${ANCHOR}, release_tag=true)"
-              DISPATCHED="${DISPATCHED} ${pkg}(${repo})"
-            else
-              echo "::warning::could not dispatch xpsync on ${repo} — deployed xpsync.yml may predate target_ref/release_tag inputs (merge a plain sync PR first)"
-              FAILED="${FAILED} ${pkg}(${repo})"
-            fi
-          done < ready.txt
-          [ -z "${DISPATCHED}" ] || gh issue comment "${ISSUE}" --body "dispatched dependent syncs:${DISPATCHED} (target_ref=\`cascade/${ANCHOR}\`)"
-          [ -z "${FAILED}" ] || gh issue comment "${ISSUE}" --body "::warning:: could not dispatch:${FAILED} — run a plain \`xpsync\` on each to deploy the modern caller, then they'll dispatch on the next coordinator run"
-      -
         name: Auto-publish dependent drafts
         if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         env:
@@ -333,7 +295,10 @@ jobs:
           fi
           # publish any ready dependents' drafts (repos not yet on the
           # publish-immediately release pipeline)
-          touch ready.txt
+          ANCHOR="${{ steps.anchor.outputs.anchor }}"
+          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
+          git fetch origin >/dev/null
+          python3 scripts/cascade/ready.py "$ANCHOR" "$ANCHOR_NAME" > ready.txt
           while read -r pkg repo; do
             [ -n "${pkg}" ] && [ -n "${repo}" ] || continue
             DRAFT=$(GH_TOKEN="${PTOKEN}" gh api "repos/${repo}/releases?per_page=10" --jq '[.[] | select(.draft)][0].tag_name // empty' 2>/dev/null || true)
@@ -341,17 +306,6 @@ jobs:
             GH_TOKEN="${PTOKEN}" gh release edit "${DRAFT}" -R "${repo}" --draft=false \
               && echo "published ${repo}@${DRAFT}"
           done < ready.txt
-      -
-        name: Wavefront status — re-render tracking issue
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
-        run: |
-          set -euo pipefail
-          ANCHOR="${{ steps.anchor.outputs.anchor }}"
-          ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
-          touch ready.txt
-          python3 scripts/cascade/wavefront.py "$ANCHOR" "${ANCHOR_NAME}@${ANCHOR#"${ANCHOR_NAME}-"}" > wavefront.md
-          cat wavefront.md
-          gh issue edit "${{ steps.issue.outputs.num }}" --body-file wavefront.md
       -
         name: Apply pin to pros.cmake on pin/<pkg>
         id: apply
@@ -495,7 +449,7 @@ jobs:
 
           A catalog wave — every catalog repo syncs to \`cascade/${ANCHOR}\` with \`release:tag\`, merges, and releases in dep-level order. The wave driver advances on member releases, the schedule cadence, and \`/wave\` comments; closing this issue cancels the wave."
   wave:
-    needs: drop-anchor
+    needs: [drop-anchor, coordinate]
     if: >-
       always() && (
       (github.event_name == 'workflow_dispatch' &&
@@ -527,8 +481,10 @@ jobs:
         name: Advance the wave
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
-          SEED: ${{ inputs.seed }}
-          ANCHOR: ${{ needs.drop-anchor.outputs.anchor }}
+          SEED: ${{ needs.coordinate.outputs.seed || inputs.seed }}
+          ANCHOR: ${{ needs.coordinate.outputs.anchor || needs.drop-anchor.outputs.anchor }}
+          TRACKING_ISSUE: ${{ needs.coordinate.outputs.issue || (github.event_name == 'issue_comment' && github.event.issue.number) || '' }}
+          WAVE_REPOS: ${{ needs.coordinate.outputs.repos }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_WINDOW: ${{ inputs.dispatch_window }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}

@@ -266,6 +266,24 @@ def release_probe(repo):
     rel = rel[0] if rel else {}
     if pr and rel.get('publishedAt', '') > (pr.get('mergedAt') or ''):
         return True, rel['url']
+    # a draft release built after the sync merge is a member held back by
+    # repo settings, not a check — publish it so the release event fires
+    # (the coordinator's drafts step does this for named seeds but is
+    # skipped on catalog anchors where xpcascade can't compute an order)
+    if pr and not DRY:
+        drafts = ghj(['release', 'list', '-R', repo, '--limit', '5',
+                      '--json', 'tagName,isDraft,createdAt'], token=PT) or []
+        d = next((x for x in drafts
+                  if x['isDraft'] and x['createdAt'] > pr['mergedAt']), None)
+        if d:
+            _, err, rc = gherr(['release', 'edit', d['tagName'], '-R', repo,
+                                '--draft=false'], token=PT)
+            if rc == 0:
+                rel = (ghj(['release', 'list', '-R', repo, '--limit', '1',
+                            '--json', 'url'], token=PT) or [{}])[0]
+                print(f'{repo}: published draft release {d["tagName"]}',
+                      flush=True)
+                return True, rel.get('url', '')
     return False, rel.get('url', '')
 
 
@@ -367,15 +385,11 @@ def issue_prefixes():
     if SEED == 'syncs':
         return ['sync wave:'], f'sync wave: catalog-{NOW:%y%m%d}'
     if SEED == 'all':
-        # the bootstrap job creates the anchor and tracking issue
+        # the drop-anchor job creates the anchor and tracking issue
         return ['cascade: catalog-'], ''
     if SEED:
         return [f'cascade: {SEED}'], f'cascade: {SEED}'
-    # discovery adopts catalog waves only — named-seed 'cascade:' issues
-    # are driven by the coordinator's own seed path (delegation to this
-    # driver is a later wiring step)
-    return ['sync wave:', 'cascade: catalog-'], \
-        f'sync wave: catalog-{NOW:%y%m%d}'
+    return ['sync wave:', 'cascade:'], f'sync wave: catalog-{NOW:%y%m%d}'
 
 
 def find_issue(prefixes):
@@ -389,10 +403,16 @@ def find_issue(prefixes):
         return '', '', ''
     for p in prefixes:
         res = ghj(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
-                   f'"{p}" in:title', '--json', 'url,title',
-                   '--jq', '.[0] // empty'])
-        if res:
-            return res['url'], p, res.get('title', '')
+                   f'"{p}" in:title', '--limit', '10',
+                   '--json', 'url,title']) or []
+        for it in res:
+            # wave issues carry a one-token name ('cascade: fmt-xpv…') —
+            # multi-word 'cascade:' titles are feature issues, not waves,
+            # and must not shadow a real wave in discovery
+            if p == 'cascade:' \
+                    and not re.fullmatch(r'cascade: \S+', it['title']):
+                continue
+            return it['url'], p, it['title']
     return '', '', ''
 
 
@@ -428,22 +448,22 @@ def render(rows, target_sha, lvl):
     return '\n'.join(lines)
 
 
-def main():
-    # row set: the whole catalog, or WAVE_REPOS when a named-seed cascade
-    # delegates its affected set
-    pkgs, edges = catalog()
-    repo_of = dict(pkgs)
-    if WAVE_REPOS:
-        pkg_of = {v: k for k, v in pkgs.items()}
-        rowset = {pkg_of[r] for r in WAVE_REPOS if r in pkg_of}
-        unknown = [r for r in WAVE_REPOS if r not in pkg_of]
-        if unknown:
-            print(f'::warning::WAVE_REPOS entries not in catalog: {unknown}',
-                  file=sys.stderr)
-    else:
-        rowset = set(pkgs)
-    deps, lvl = graph(pkgs, edges, rowset)
+def dependents(seed_pkg, edges, pkgs):
+    """transitive dependents of seed_pkg across deps.json edges — the
+    named-seed rowset when coordinate doesn't pass WAVE_REPOS (issue
+    comments and scheduled discovery don't run the coordinator)"""
+    out = set()
+    frontier = {seed_pkg}
+    while frontier:
+        nxt = {e['dependent'] for e in edges
+               if e['dependency'] in frontier and e['dependent'] in pkgs}
+        nxt -= out | {seed_pkg}
+        out |= nxt
+        frontier = nxt
+    return out
 
+
+def main():
     prefixes, default_title = issue_prefixes()
     url, used_prefix, issue_title = find_issue(prefixes)
     if not url and SEED != 'syncs' and not ISSUE_TITLE:
@@ -451,8 +471,9 @@ def main():
         # (schedule) runs and named/all seeds just advance existing ones
         sys.exit('no open wave tracking issue — nothing to advance')
     global RELEASE_TAG
-    # discovery runs infer the mode from the issue they adopted
-    RELEASE_TAG = RELEASE_TAG or used_prefix.startswith('cascade:')
+    # discovery and comment runs infer the mode from the issue adopted
+    RELEASE_TAG = RELEASE_TAG or used_prefix.startswith('cascade:') \
+        or issue_title.startswith('cascade:')
 
     # tag-mode waves ride a cascade/<anchor> branch: the baseline is the
     # anchor tip (moving as pins accumulate), membership = gitlink on the
@@ -467,6 +488,23 @@ def main():
             sys.exit('RELEASE_TAG wave but no anchor found '
                      '(issue title/marker or -f ANCHOR)')
 
+    # row set: WAVE_REPOS when the coordinator delegates its affected set,
+    # else the anchor's dependents (named seeds), else the whole catalog
+    pkgs, edges = catalog()
+    repo_of = dict(pkgs)
+    if WAVE_REPOS:
+        pkg_of = {v: k for k, v in pkgs.items()}
+        rowset = {pkg_of[r] for r in WAVE_REPOS if r in pkg_of}
+        unknown = [r for r in WAVE_REPOS if r not in pkg_of]
+        if unknown:
+            print(f'::warning::WAVE_REPOS entries not in catalog: {unknown}',
+                  file=sys.stderr)
+    elif anchor and not anchor.startswith('catalog-'):
+        rowset = dependents(anchor.partition('-xpv')[0], edges, pkgs)
+    else:
+        rowset = set(pkgs)
+    deps, lvl = graph(pkgs, edges, rowset)
+
     # wave baseline: tag waves use the anchor tip (advancing as member
     # pins accumulate — every synced gitlink stays an ancestor); syncs
     # waves reuse the sha pinned in the tracking issue, else recover it
@@ -476,7 +514,10 @@ def main():
         target_sha, rc = gh(['api', f'repos/{REPO}/commits/cascade/{anchor}',
                              '--jq', '.sha'])
         if rc != 0 or not target_sha:
-            sys.exit(f'could not resolve anchor cascade/{anchor}')
+            # feature issues ('cascade: coordinator'), aborted waves —
+            # discovery adopts them but there's no anchor to drive
+            print(f'no cascade/{anchor} branch — nothing to advance')
+            sys.exit(0)
     elif os.environ.get('BASELINE'):
         # explicit -f baseline: resolve the ref/sha and re-pin the wave
         target_sha, rc = gh(['api', f'repos/{REPO}/commits/{os.environ["BASELINE"]}',
