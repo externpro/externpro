@@ -437,17 +437,17 @@ jobs:
             || echo "::warning::could not enable auto-merge (repo may not allow it)"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
-  bootstrap:
-    # seed=all: catalog wave bootstrap — create the cascade/<anchor>
-    # branch (empty pros-cascade.cmake) and its tracking issue; member
-    # anchoring + pin accumulation then reuse the shipped machinery
+  drop-anchor:
+    # seed=all: drop the anchor the catalog wave rides — create the
+    # cascade/<anchor> branch (empty pros-cascade.cmake) and its tracking
+    # issue; member anchoring + pin accumulation reuse the shipped machinery
     if: github.event_name == 'workflow_dispatch' && inputs.seed == 'all'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       queued: ${{ steps.queue.outputs.queued }}
-      anchor: ${{ steps.mkanchor.outputs.anchor }}
+      anchor: ${{ steps.drop-anchor.outputs.anchor }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -462,7 +462,7 @@ jobs:
             echo "queued=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Resolve catalog anchor
-        id: mkanchor
+        id: drop-anchor
         if: steps.queue.outputs.queued != 'true'
         run: |
           set -euo pipefail
@@ -479,7 +479,7 @@ jobs:
         if: steps.queue.outputs.queued != 'true'
         run: |
           set -euo pipefail
-          ANCHOR="${{ steps.mkanchor.outputs.anchor }}"
+          ANCHOR="${{ steps.drop-anchor.outputs.anchor }}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git fetch origin main
@@ -495,12 +495,12 @@ jobs:
 
           A catalog wave — every catalog repo syncs to \`cascade/${ANCHOR}\` with \`release:tag\`, merges, and releases in dep-level order. The wave driver advances on member releases, the schedule cadence, and \`/wave\` comments; closing this issue cancels the wave."
   wave:
-    needs: bootstrap
+    needs: drop-anchor
     if: >-
       always() && (
       (github.event_name == 'workflow_dispatch' &&
        (inputs.seed == 'syncs' ||
-        (inputs.seed == 'all' && needs.bootstrap.outputs.queued != 'true'))) ||
+        (inputs.seed == 'all' && needs.drop-anchor.outputs.queued != 'true'))) ||
       github.event_name == 'schedule' ||
       github.event_name == 'repository_dispatch' ||
       (github.event_name == 'issue_comment' &&
@@ -528,7 +528,7 @@ jobs:
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
           SEED: ${{ inputs.seed }}
-          ANCHOR: ${{ needs.bootstrap.outputs.anchor }}
+          ANCHOR: ${{ needs.drop-anchor.outputs.anchor }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_WINDOW: ${{ inputs.dispatch_window }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
