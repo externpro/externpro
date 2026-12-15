@@ -713,10 +713,15 @@ def main():
 
     # dispatch the dep-unblocked gaps inside the rolling window — each
     # in-flight open PR holds a slot (sized to the hosted macos
-    # concurrency limit), ordered by dep level so deps land first
+    # concurrency limit). order: dep level first, then most in-wave
+    # dependents — a repo that unblocks level-1 deps lands ahead of
+    # leaf repos nothing waits on
+    dependers = {k: sum(1 for d in deps.values() if k in d) for k in rowset}
     open_prs = sum(1 for r in rows if r['state'] in IN_FLIGHT)
     if PT and not DRY:
-        for r in sorted(rows, key=lambda r: (lvl[r['pkg']], r['repo'])):
+        for r in sorted(rows, key=lambda r: (lvl[r['pkg']],
+                                             -dependers.get(r['pkg'], 0),
+                                             r['repo'])):
             if r['state'] != 'needs-dispatch' or open_prs >= WINDOW:
                 continue
             prior = r['note']
