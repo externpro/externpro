@@ -93,6 +93,16 @@ else:
         if r.returncode != 0 or 'INSUFFICIENT_SCOPES' in r.stderr + r.stdout:
             problems.append('Projects v2 probe failed — token lacks `project` scope '
                             '(board Status updates degrade to warnings)')
+        # Administration scope gates the xpro branch-protection rollout —
+        # GET protection is admin-readable: 403 means the scope is missing
+        # (200 = protected, 404 = branch unprotected — both fine)
+        if member:
+            c, _ = status_of('repos/%s/branches/xpro/protection' % member, PT)
+            if c == 403:
+                problems.append('no Administration permission on `%s` — required '
+                                'for the xpbuild-status protection rollout' % member)
+            else:
+                notes.append('administration probe on `%s` → HTTP %d' % (member, c))
         if not m:
             notes.append('write scopes (workflow dispatch, PR management) cannot be '
                          'verified without exercising them — assumed')
