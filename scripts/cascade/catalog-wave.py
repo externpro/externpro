@@ -14,14 +14,14 @@
 # the issue is the abort.
 #
 # states: synced | released | ready | in-flight | stuck | blocked |
-# waiting | needs-dispatch | dispatched | deferred-macos
+# waiting | needs-dispatch | dispatched | deferred-macOS
 # waiting = dep-gated: an in-graph dep hasn't reached the wave's
 # done-state (synced under release_tag=false; released under
 # release_tag=true — pin on cascade/<anchor> is additionally required
 # once seed=all anchors exist).
-# deferred-macos = only macos checks outstanding and the cancelled run
-# could not be re-queued this pass — retried on later runs; never merges
-# until all-green.
+# deferred-macOS = only macOS checks outstanding (pending, or cancelled
+# and not re-queued this pass) — never merges until all-green and does
+# not hold a dispatch-window slot.
 # stuck = no check runs at all past MACOS_TIMEOUT_MIN — a queued
 # workflow run that never produced jobs, or nothing ever triggered.
 # needs-dispatch includes repos whose last sync run failed — a retry
@@ -34,11 +34,10 @@
 # TRACKING_ISSUE (issue number to adopt — named-seed
 # delegation), WAVE_REPOS (comma-separated owner/repo row-set override),
 # ISSUE_TITLE (full title override for issue creation),
-# AUTO_MERGE (default true; 'false' opts out),
-# DISPATCH_WINDOW (default 5 — sized to the hosted macos concurrency
-# limit), DISPATCH_PACE_SECONDS (default 20), MERGE_PACE_SECONDS
-# (default 5), MACOS_TIMEOUT_MIN (default 15), BASELINE (externpro
-# ref/sha to pin the wave to).
+# AUTO_MERGE ('false' opts out), DISPATCH_WINDOW (in-flight slots; rows
+# parked on macOS capacity don't count), DISPATCH_PACE_SECONDS,
+# MERGE_PACE_SECONDS, MACOS_TIMEOUT_MIN, BASELINE (externpro ref/sha
+# to pin the wave to). defaults live at the top of the file.
 # --dry-run prints the table without dispatching, merging, or writing.
 import base64, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
@@ -55,7 +54,7 @@ SEED = os.environ.get('SEED') or ''
 RELEASE_TAG = SEED not in ('', 'syncs')
 # inputs.* are empty strings (not unset) on non-dispatch events — `or`, not defaults
 AUTO_MERGE = (os.environ.get('AUTO_MERGE') or 'true') != 'false'
-WINDOW = int(os.environ.get('DISPATCH_WINDOW') or '5')
+WINDOW = int(os.environ.get('DISPATCH_WINDOW') or '10')
 PACE = int(os.environ.get('DISPATCH_PACE_SECONDS') or '20')
 MERGE_PACE = int(os.environ.get('MERGE_PACE_SECONDS') or '5')
 MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN') or '15')
@@ -69,18 +68,19 @@ LOCAL_TZ = None  # resolved once in main() from the actor's location
 GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
 FAILED = {'FAILURE', 'CANCELLED', 'ERROR', 'STARTUP_FAILURE', 'TIMED_OUT',
           'ACTION_REQUIRED', 'STALE'}
-STATES = ['blocked', 'stuck', 'dispatched', 'in-flight', 'deferred-macos',
+STATES = ['blocked', 'stuck', 'dispatched', 'in-flight', 'deferred-macOS',
           'ready', 'synced', 'released', 'needs-dispatch', 'waiting']
 EMOJI = {'synced': '✅', 'released': '🚀', 'ready': '🟢', 'in-flight': '🔵',
          'stuck': '🔴', 'blocked': '🔴', 'needs-dispatch': '⚪',
-         'dispatched': '🟣', 'waiting': '⏳', 'deferred-macos': '🟡'}
-# open-PR states occupy a dispatch-window slot
-IN_FLIGHT = {'dispatched', 'in-flight', 'stuck', 'blocked', 'deferred-macos',
-             'ready'}
+         'dispatched': '🟣', 'waiting': '⏳', 'deferred-macOS': '🟡'}
+# open-PR states occupy a dispatch-window slot — deferred-macOS is
+# exempt: a repo parked on hosted macOS capacity shouldn't hold the
+# window (that capacity is the bottleneck, not the wave's to fix)
+IN_FLIGHT = {'dispatched', 'in-flight', 'stuck', 'blocked', 'ready'}
 # states that can still move on the next pass — parked rows (stuck,
 # blocked, waiting, needs-dispatch) don't sustain the wave's
 # self-chain: they wait for the sparse cron or a manual re-run
-LIVE = {'dispatched', 'in-flight', 'deferred-macos', 'ready'}
+LIVE = {'dispatched', 'in-flight', 'deferred-macOS', 'ready'}
 ACTED = 0  # merges + dispatches + closes + re-queues made this pass
 
 
@@ -178,7 +178,7 @@ def pr_checks(repo, sha):
 
 def classify(repo, pr):
     """open sync PR → (state, checks-summary, note); may re-queue a
-    cancelled macos run as a side effect (deferred-macos recovery)"""
+    cancelled macOS run as a side effect (deferred-macOS recovery)"""
     global ACTED
     if pr.get('mergeable') == 'CONFLICTING':
         return 'blocked', '—', 'CONFLICTING — needs a re-sync or manual rebase'
@@ -203,7 +203,7 @@ def classify(repo, pr):
     total = p + q + mp + mc + f
     summary = f'{p} green' \
         + (f', {q} pending' if q else '') \
-        + (f', {mp + mc} macos' if mp + mc else '') \
+        + (f', {mp + mc} macOS' if mp + mc else '') \
         + (f', {f} failed' if f else '') if total else 'no checks'
     age = age_min(pr.get('createdAt'))
     if not checks:
@@ -228,25 +228,25 @@ def classify(repo, pr):
     if q:
         return 'in-flight', summary, ''
     if mp + mc:
+        # only macOS outstanding — pending or cancelled-for-capacity;
+        # deferred-macOS rows never merge until all-green and don't
+        # hold a dispatch-window slot
         if mp:
-            return 'in-flight', summary, 'only macos outstanding'
-        # cancelled-for-capacity macos (hosted-runner limit kills queued
-        # jobs): re-queue now — deferred-macos rows never merge until
-        # all-green; the next advance re-tries if this one can't
+            return 'deferred-macOS', summary, 'only macOS outstanding'
         if mc and cancelled_run:
             if PT and not DRY:
                 _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'],
                            token=PT)
                 if rc == 0:
                     ACTED += 1
-                    return 'in-flight', summary, \
-                        're-queued cancelled macos ' + run_md(repo, cancelled_run)
-                return 'deferred-macos', summary, \
-                    'macos re-queue failed on ' + run_md(repo, cancelled_run)
-            return 'deferred-macos', summary, \
+                    return 'deferred-macOS', summary, \
+                        're-queued cancelled macOS ' + run_md(repo, cancelled_run)
+                return 'deferred-macOS', summary, \
+                    'macOS re-queue failed on ' + run_md(repo, cancelled_run)
+            return 'deferred-macOS', summary, \
                 f'would re-queue {run_md(repo, cancelled_run)}'
-        return 'deferred-macos', summary, \
-            'macos cancelled — no run id to re-queue'
+        return 'deferred-macOS', summary, \
+            'macOS cancelled — no run id to re-queue'
     return 'ready', summary, ''
 
 
@@ -697,8 +697,8 @@ def main():
     print(table)
 
     # merge the all-green set first — every merge frees a window slot for
-    # the dispatches below. merge is part of every advance pass (default
-    # auto_merge; AUTO_MERGE=false opts out), gently paced against
+    # the dispatches below. merge is part of every advance pass
+    # (AUTO_MERGE=false opts out), gently paced against
     # GitHub secondary rate limits
     if AUTO_MERGE and PT and not DRY:
         for r in rows:
@@ -732,10 +732,10 @@ def main():
     dep_gate(rows, deps, pins)
 
     # dispatch the dep-unblocked gaps inside the rolling window — each
-    # in-flight open PR holds a slot (sized to the hosted macos
-    # concurrency limit). order: dep level first, then most in-wave
-    # dependents — a repo that unblocks level-1 deps lands ahead of
-    # leaf repos nothing waits on
+    # in-flight open PR holds a slot (deferred-macOS rows don't — a repo
+    # parked on hosted macOS capacity isn't occupying real work).
+    # order: dep level first, then most in-wave dependents — a repo that
+    # unblocks level-1 deps lands ahead of leaf repos nothing waits on
     dependers = {k: sum(1 for d in deps.values() if k in d) for k in rowset}
     open_prs = sum(1 for r in rows if r['state'] in IN_FLIGHT)
     if PT and not DRY:
