@@ -77,6 +77,11 @@ EMOJI = {'synced': '✅', 'released': '🚀', 'ready': '🟢', 'in-flight': '�
 # open-PR states occupy a dispatch-window slot
 IN_FLIGHT = {'dispatched', 'in-flight', 'stuck', 'blocked', 'deferred-macos',
              'ready'}
+# states that can still move on the next pass — parked rows (stuck,
+# blocked, waiting, needs-dispatch) don't sustain the wave's
+# self-chain: they wait for the sparse cron or a manual re-run
+LIVE = {'dispatched', 'in-flight', 'deferred-macos', 'ready'}
+ACTED = 0  # merges + dispatches + closes + re-queues made this pass
 
 
 def gherr(args, token=None):
@@ -174,6 +179,7 @@ def pr_checks(repo, sha):
 def classify(repo, pr):
     """open sync PR → (state, checks-summary, note); may re-queue a
     cancelled macos run as a side effect (deferred-macos recovery)"""
+    global ACTED
     if pr.get('mergeable') == 'CONFLICTING':
         return 'blocked', '—', 'CONFLICTING — needs a re-sync or manual rebase'
     checks = pr_checks(repo, pr['headRefOid'])
@@ -232,6 +238,7 @@ def classify(repo, pr):
                 _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'],
                            token=PT)
                 if rc == 0:
+                    ACTED += 1
                     return 'in-flight', summary, \
                         're-queued cancelled macos ' + run_md(repo, cancelled_run)
                 return 'deferred-macos', summary, \
@@ -300,6 +307,7 @@ def repo_state(pkg, repo, target_sha):
     """→ row dict; synced = .externpro at or past this wave's baseline,
     not latest main (the wave's target is pinned at creation — externpro
     moving again doesn't re-orphan merged repos)"""
+    global ACTED
     row = {'repo': repo, 'pkg': pkg, 'state': '', 'url': '', 'release': '—',
            'checks': '—', 'note': '', 'num': 0}
     prs = ghj(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '5',
@@ -340,6 +348,7 @@ def repo_state(pkg, repo, target_sha):
                           "wave's baseline; a fresh sync PR is being "
                           'dispatched'], token=PT)
                 note += ' — closed'
+                ACTED += 1
             else:
                 note += ' — would close'
             row.update(state='needs-dispatch', url=pr['url'],
@@ -557,7 +566,7 @@ def dependents(seed_pkg, edges, pkgs):
 
 
 def main():
-    global LOCAL_TZ
+    global LOCAL_TZ, ACTED
     LOCAL_TZ = actor_tz()
     prefixes, default_title = issue_prefixes()
     url, used_prefix, issue_title = find_issue(prefixes)
@@ -680,6 +689,7 @@ def main():
             if rc == 0:
                 r['state'] = 'synced'
                 r['note'] = 'merged'
+                ACTED += 1
                 # a merged sync PR may have just landed xpbuildstatus.yml
                 # on xpro — require its check before any later merge
                 # (protect-xpro audits first; no-op once required)
@@ -722,6 +732,7 @@ def main():
                 r['state'] = 'dispatched'
                 r['note'] = 'xpsync dispatched'
                 open_prs += 1
+                ACTED += 1
             else:
                 # stays needs-dispatch (retryable) — surface why
                 r['note'] = 'dispatch FAILED — ' \
@@ -815,6 +826,16 @@ def main():
             print(f'{"dispatched" if rc == 0 else "failed to dispatch"} '
                   f'fold for cascade/{anchor}'
                   + (f' — {err.splitlines()[0]}' if err else ''), flush=True)
+
+    # wave self-chain: the workflow re-dispatches itself while the wave
+    # can still move (this pass acted, or live rows remain); a parked
+    # wave waits for the sparse cron or a manual re-run
+    out_path = os.environ.get('GITHUB_OUTPUT')
+    if out_path:
+        live = sum(1 for r in rows if r['state'] in LIVE)
+        with open(out_path, 'a') as fh:
+            fh.write(f'progress={ACTED}\nlive={live}\n'
+                     f'advance={1 if ACTED or live else 0}\n')
 
 
 if __name__ == '__main__':
