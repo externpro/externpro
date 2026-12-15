@@ -405,6 +405,26 @@ def repo_state(pkg, repo, target_sha):
         row['state'] = 'released' if done else 'in-flight'
         row['release'] = rel_url or '—'
         row['note'] = row['note'] or ('' if done else 'tag/release pending')
+    if not row['url'] and (row['state'] == 'synced'
+                           or (RELEASE_TAG and row['state']
+                               in ('released', 'in-flight'))):
+        # a repo detected synced on a later pass keeps the merged sync
+        # PR's link and final check summary — same columns a row merged
+        # this pass carries forward from classify()
+        mpr = next((p for p in (ghj(['pr', 'list', '-R', repo,
+                                     '--state', 'merged', '--limit', '5',
+                                     '--json',
+                                     'number,url,headRefName,headRefOid'],
+                                    token=PT) or [])
+                    if p['headRefName'].startswith('xpsync-')), None)
+        if mpr:
+            row['url'], row['num'] = mpr['url'], mpr['number']
+            g = sum(1 for c in pr_checks(repo, mpr['headRefOid'])
+                    if c['state'] in GREEN)
+            if g:
+                row['checks'] = f'{g} green'
+            row['note'] = row['note'] or (
+                'released' if row['state'] == 'released' else 'merged')
     return row
 
 
