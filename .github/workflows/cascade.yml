@@ -6,6 +6,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
+  actions: write
 on:
   workflow_dispatch:
     inputs:
