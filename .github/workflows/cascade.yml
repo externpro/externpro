@@ -62,7 +62,7 @@ concurrency:
   queue: max
 jobs:
   coordinate:
-    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && github.event_name != 'issue_comment' && inputs.seed != 'syncs' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && github.event_name != 'issue_comment' && inputs.seed != 'syncs' && inputs.seed != 'all' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -437,10 +437,70 @@ jobs:
             || echo "::warning::could not enable auto-merge (repo may not allow it)"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
+  bootstrap:
+    # seed=all: catalog wave bootstrap — create the cascade/<anchor>
+    # branch (empty pros-cascade.cmake) and its tracking issue; member
+    # anchoring + pin accumulation then reuse the shipped machinery
+    if: github.event_name == 'workflow_dispatch' && inputs.seed == 'all'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      queued: ${{ steps.queue.outputs.queued }}
+      anchor: ${{ steps.mkanchor.outputs.anchor }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Serialize — queue behind an active cascade
+        id: queue
+        run: |
+          set -euo pipefail
+          FOREIGN=$(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||' | head -1 || true)
+          if [ -n "${FOREIGN}" ]; then
+            echo "::notice::cascade/${FOREIGN} is active — the catalog wave queues; re-dispatch -f seed=all after fold"
+            echo "queued=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Resolve catalog anchor
+        id: mkanchor
+        if: steps.queue.outputs.queued != 'true'
+        run: |
+          set -euo pipefail
+          DATE=$(date -u +%y%m%d)
+          NN=$(printf '%02d' $(( $(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/cascade/catalog-${DATE}" --jq '. | length') + 1 )))
+          ANCHOR="catalog-${DATE}-${NN}"
+          echo "anchor=${ANCHOR}" >> "$GITHUB_OUTPUT"
+          echo "anchor: ${ANCHOR}"
+      - name: Ensure labels exist
+        if: steps.queue.outputs.queued != 'true'
+        run: |
+          gh label create "cascade" --color "5319E7" --description "part of an active dependency cascade" >/dev/null 2>&1 || true
+      - name: Create anchor branch + tracking issue
+        if: steps.queue.outputs.queued != 'true'
+        run: |
+          set -euo pipefail
+          ANCHOR="${{ steps.mkanchor.outputs.anchor }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B "cascade/${ANCHOR}" origin/main
+          printf '# transient cascade pins — maintained by the cascade coordinator on\n# cascade/<seed> branches; folded into pros.cmake at fold time\n' > cmake/pros-cascade.cmake
+          git add cmake/pros-cascade.cmake
+          git commit -m "cascade/${ANCHOR}: begin catalog wave"
+          git push origin "cascade/${ANCHOR}"
+          gh issue create \
+            --title "cascade: ${ANCHOR}" \
+            --label cascade \
+            --body "<!-- wave-anchor:${ANCHOR} -->
+
+          A catalog wave — every catalog repo syncs to \`cascade/${ANCHOR}\` with \`release:tag\`, merges, and releases in dep-level order. The wave driver advances on member releases, the schedule cadence, and \`/wave\` comments; closing this issue cancels the wave."
   wave:
+    needs: bootstrap
     if: >-
+      always() && (
       (github.event_name == 'workflow_dispatch' &&
-       (inputs.seed == 'syncs' || inputs.seed == 'all')) ||
+       (inputs.seed == 'syncs' ||
+        (inputs.seed == 'all' && needs.bootstrap.outputs.queued != 'true'))) ||
       github.event_name == 'schedule' ||
       github.event_name == 'repository_dispatch' ||
       (github.event_name == 'issue_comment' &&
@@ -448,7 +508,7 @@ jobs:
        (startsWith(github.event.issue.title, 'sync wave:') ||
         startsWith(github.event.issue.title, 'cascade:')) &&
        startsWith(github.event.comment.body, '/wave') &&
-       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -468,6 +528,7 @@ jobs:
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
           SEED: ${{ inputs.seed }}
+          ANCHOR: ${{ needs.bootstrap.outputs.anchor }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_WINDOW: ${{ inputs.dispatch_window }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
@@ -497,9 +558,15 @@ jobs:
             *@*) SEED="${IN/@/-}" ;;   # name@tag → anchor
             *)   SEED="${IN}" ;;       # already name-tag
           esac
-          ANCHOR_NAME="${SEED%-xpv*}"
-          TAG="${SEED#${ANCHOR_NAME}-}"
-          if [ "${ANCHOR_NAME}" = "${SEED}" ] || [ "${TAG}" = "${SEED}" ]; then
+          if [[ "${SEED}" == catalog-* ]]; then
+            # catalog waves have no seed pkg — the anchor name stands alone
+            ANCHOR_NAME="${SEED}"
+            TAG=""
+          else
+            ANCHOR_NAME="${SEED%-xpv*}"
+            TAG="${SEED#${ANCHOR_NAME}-}"
+          fi
+          if [[ "${SEED}" != catalog-* ]] && { [ "${ANCHOR_NAME}" = "${SEED}" ] || [ "${TAG}" = "${SEED}" ]; }; then
             echo "Error: fold/abort must be <name>-<tag> or <name>@<tag> (e.g. fmt-xpv12.1.0.6), got '${IN}'" >&2
             exit 1
           fi
@@ -528,7 +595,13 @@ jobs:
           ANCHOR_NAME="${{ steps.foldseed.outputs.anchor_name }}"
           git fetch origin "cascade/${SEED}"
           git show "origin/cascade/${SEED}:cmake/pros-cascade.cmake" > pc.txt
-          cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${ANCHOR_NAME}" > bo.json 2>/dev/null
+          if [[ "${SEED}" == catalog-* ]]; then
+            # catalog anchors have no seed pkg — fold-check expects every
+            # catalog node pinned, from deps.json directly
+            echo '{"levels":[]}' > bo.json
+          else
+            cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${ANCHOR_NAME}" > bo.json 2>/dev/null
+          fi
           if [ "${{ steps.foldseed.outputs.mode }}" = "abort" ]; then
             # abort folds the completed prefix — keep only pins whose
             # releases still exist (404 = gone; any other error keeps the pin)

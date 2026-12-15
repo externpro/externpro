@@ -61,6 +61,7 @@ MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN') or '15')
 TRACKING_ISSUE = os.environ.get('TRACKING_ISSUE') or ''
 WAVE_REPOS = [r for r in re.split(r'[,\s]+', os.environ.get('WAVE_REPOS') or '') if r]
 ISSUE_TITLE = os.environ.get('ISSUE_TITLE') or ''
+ANCHOR = os.environ.get('ANCHOR') or ''
 NOW = datetime.now(timezone.utc)
 
 GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
@@ -233,6 +234,27 @@ def classify(repo, pr):
     return 'ready', summary, ''
 
 
+def resolve_anchor(issue_title, issue_body):
+    """wave anchor name for RELEASE_TAG waves — ANCHOR env, then the
+    wave-anchor: marker in the issue body, then the issue title suffix"""
+    if ANCHOR:
+        return ANCHOR
+    m = re.search(r'wave-anchor:(\S+)', issue_body or '')
+    if m:
+        return m.group(1)
+    m = re.match(r'cascade: (\S+)', issue_title or '')
+    return m.group(1) if m else ''
+
+
+def anchor_pins(anchor):
+    """xp_<pkg> names pinned in pros-cascade.cmake on cascade/<anchor>"""
+    raw, _ = gh(['api', f'repos/{REPO}/contents/cmake/pros-cascade.cmake'
+                 f'?ref=cascade/{anchor}', '--jq', '.content'], token=PT)
+    if not raw:
+        return set()
+    return set(re.findall(r'set\(xp_(\S+)', base64.b64decode(raw).decode()))
+
+
 def release_probe(repo):
     """tag-mode 'released' check → (released?, release url): the newest
     merged xpsync-* PR's merge timestamp vs the repo's latest release"""
@@ -276,7 +298,19 @@ def repo_state(pkg, repo, target_sha):
         row.update(state='needs-dispatch', note=f'last [sync failed]({run["url"]})')
         return row
     gitlink = ghj(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
-    if gitlink and gitlink != target_sha:
+    if RELEASE_TAG:
+        # membership test, same as the coordinator's: synced means the
+        # .externpro gitlink sits on the cascade branch — ancestor-or-equal
+        # of the anchor tip AND NOT an ancestor of main (a gitlink on main
+        # means the repo never synced onto the anchor)
+        on_anchor = gitlink and ghj(
+            ['api', f'repos/{REPO}/compare/{gitlink}...{target_sha}',
+             '--jq', '.status'], token=PT) in ('ahead', 'identical')
+        ahead_main = gitlink and ghj(
+            ['api', f'repos/{REPO}/compare/main...{gitlink}',
+             '--jq', '.status'], token=PT) == 'ahead'
+        row['state'] = 'synced' if (on_anchor and ahead_main) else 'needs-dispatch'
+    elif gitlink and gitlink != target_sha:
         # is the repo's pinned sha at-or-past the wave baseline? compare
         # inside externpro: 'behind'/'identical' → at-or-past → synced;
         # 'ahead' (baseline ahead of pin) or 'diverged' → needs-dispatch
@@ -299,20 +333,23 @@ def repo_state(pkg, repo, target_sha):
     return row
 
 
-def dep_gate(rows, deps):
+def dep_gate(rows, deps, pins):
     """needs-dispatch → waiting when an in-graph dep hasn't reached the
-    wave's done-state (merged under release_tag=false; released under
-    release_tag=true — pin on cascade/<anchor> is checked by the anchor
-    bookkeeping once seed=all anchors exist)"""
-    done = {'released'} if RELEASE_TAG else {'synced', 'released'}
-    state_of = {r['pkg']: r['state'] for r in rows}
+    wave's done-state (merged under release_tag=false; released AND its
+    pin present on cascade/<anchor> under release_tag=true). re-entrant:
+    also lifts waiting rows back to needs-dispatch once deps finish"""
+    if RELEASE_TAG:
+        done = {r['pkg'] for r in rows
+                if r['state'] == 'released' and r['pkg'] in pins}
+    else:
+        done = {r['pkg'] for r in rows
+                if r['state'] in ('synced', 'released')}
     for r in rows:
         if r['state'] not in ('needs-dispatch', 'waiting'):
             continue
         base = r.get('base_note', r['note'])
         r['base_note'] = base
-        hold = sorted(d for d in deps.get(r['pkg'], ())
-                      if state_of.get(d) not in done)
+        hold = sorted(d for d in deps.get(r['pkg'], ()) if d not in done)
         if hold:
             r['state'] = 'waiting'
             r['note'] = 'waiting on ' + ', '.join(hold) \
@@ -329,28 +366,34 @@ def issue_prefixes():
         return [ISSUE_TITLE], ISSUE_TITLE
     if SEED == 'syncs':
         return ['sync wave:'], f'sync wave: catalog-{NOW:%y%m%d}'
+    if SEED == 'all':
+        # the bootstrap job creates the anchor and tracking issue
+        return ['cascade: catalog-'], ''
     if SEED:
         return [f'cascade: {SEED}'], f'cascade: {SEED}'
-    return ['sync wave:', 'cascade:'], f'sync wave: catalog-{NOW:%y%m%d}'
+    # discovery adopts catalog waves only — named-seed 'cascade:' issues
+    # are driven by the coordinator's own seed path (delegation to this
+    # driver is a later wiring step)
+    return ['sync wave:', 'cascade: catalog-'], \
+        f'sync wave: catalog-{NOW:%y%m%d}'
 
 
 def find_issue(prefixes):
-    """→ (issue url, prefix that matched) — ('', '') when no wave open"""
+    """→ (issue url, prefix that matched, issue title) — all empty when
+    no wave open"""
     if TRACKING_ISSUE:
-        url, rc = gh(['issue', 'view', TRACKING_ISSUE, '-R', REPO,
-                      '--json', 'url,state',
-                      '--jq', '.url + " " + .state'])
-        parts = url.split()
-        if rc == 0 and len(parts) == 2 and parts[1] == 'OPEN':
-            return parts[0], ''
-        return '', ''
+        res = ghj(['issue', 'view', TRACKING_ISSUE, '-R', REPO,
+                   '--json', 'url,state,title'])
+        if res and res.get('state') == 'OPEN':
+            return res['url'], '', res.get('title', '')
+        return '', '', ''
     for p in prefixes:
-        url, _ = gh(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
-                     f'"{p}" in:title', '--json', 'url',
-                     '--jq', '.[0].url // empty'])
-        if url:
-            return url, p
-    return '', ''
+        res = ghj(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
+                   f'"{p}" in:title', '--json', 'url,title',
+                   '--jq', '.[0] // empty'])
+        if res:
+            return res['url'], p, res.get('title', '')
+    return '', '', ''
 
 
 def render(rows, target_sha, lvl):
@@ -402,7 +445,7 @@ def main():
     deps, lvl = graph(pkgs, edges, rowset)
 
     prefixes, default_title = issue_prefixes()
-    url, used_prefix = find_issue(prefixes)
+    url, used_prefix, issue_title = find_issue(prefixes)
     if not url and SEED != 'syncs' and not ISSUE_TITLE:
         # only a syncs seed creates its own tracking issue — discovery
         # (schedule) runs and named/all seeds just advance existing ones
@@ -411,20 +454,38 @@ def main():
     # discovery runs infer the mode from the issue they adopted
     RELEASE_TAG = RELEASE_TAG or used_prefix.startswith('cascade:')
 
-    # wave baseline: reuse the sha pinned in the tracking issue (a wave
-    # syncs to one externpro commit — later main commits don't re-orphan
-    # merged members), else recover it from an in-flight sync PR, else
-    # pin main now
+    # tag-mode waves ride a cascade/<anchor> branch: the baseline is the
+    # anchor tip (moving as pins accumulate), membership = gitlink on the
+    # branch, and done additionally requires the dep's pin landed there
+    body = ''
+    anchor = ''
+    if RELEASE_TAG:
+        body, _ = gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
+                      '--json', 'body', '--jq', '.body']) if url else ('', 0)
+        anchor = resolve_anchor(issue_title, body)
+        if not anchor:
+            sys.exit('RELEASE_TAG wave but no anchor found '
+                     '(issue title/marker or -f ANCHOR)')
+
+    # wave baseline: tag waves use the anchor tip (advancing as member
+    # pins accumulate — every synced gitlink stays an ancestor); syncs
+    # waves reuse the sha pinned in the tracking issue, else recover it
+    # from an in-flight sync PR, else pin main now
     target_sha = None
-    if os.environ.get('BASELINE'):
+    if RELEASE_TAG:
+        target_sha, rc = gh(['api', f'repos/{REPO}/commits/cascade/{anchor}',
+                             '--jq', '.sha'])
+        if rc != 0 or not target_sha:
+            sys.exit(f'could not resolve anchor cascade/{anchor}')
+    elif os.environ.get('BASELINE'):
         # explicit -f baseline: resolve the ref/sha and re-pin the wave
         target_sha, rc = gh(['api', f'repos/{REPO}/commits/{os.environ["BASELINE"]}',
                              '--jq', '.sha'])
         if rc != 0 or not target_sha:
             sys.exit(f"could not resolve baseline '{os.environ['BASELINE']}'")
-    if url and not target_sha:
-        body, _ = gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
-                      '--json', 'body', '--jq', '.body'])
+    if url and not target_sha and not RELEASE_TAG:
+        body = body or gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
+                           '--json', 'body', '--jq', '.body'])[0]
         m = re.search(r'(?:wave|syncwave)-target:([0-9a-f]{40})', body or '')
         target_sha = m.group(1) if m else None
     if not target_sha:
@@ -456,7 +517,8 @@ def main():
         row = repo_state(pkg, repo_of[pkg], target_sha)
         print(f'{row["repo"]}: {row["state"]}', flush=True)
         rows.append(row)
-    dep_gate(rows, deps)
+    pins = anchor_pins(anchor) if RELEASE_TAG else set()
+    dep_gate(rows, deps, pins)
 
     # log the status table before the paced merge/dispatch loops so a run
     # doesn't sit silent; re-rendered below for the issue PATCH
@@ -489,7 +551,7 @@ def main():
 
     # re-gate after merges — deps that just merged unblock their
     # dependents in this same pass
-    dep_gate(rows, deps)
+    dep_gate(rows, deps, pins)
 
     # dispatch the dep-unblocked gaps inside the rolling window — each
     # in-flight open PR holds a slot (sized to the hosted macos
@@ -502,7 +564,11 @@ def main():
             prior = r['note']
             args = ['workflow', 'run', 'xpsync.yml', '-R', r['repo']]
             if RELEASE_TAG:
-                args += ['-f', 'release_tag=true']
+                # members sync to the anchor branch — the .externpro
+                # gitlink landing on cascade/<anchor> is the membership
+                # proof (and what makes dep pins reachable to the build)
+                args += ['-f', f'target_ref=cascade/{anchor}',
+                         '-f', 'release_tag=true']
             _, err, rc = gherr(args, token=PT)
             if rc == 0:
                 r['state'] = 'dispatched'
@@ -584,6 +650,23 @@ def main():
     if summary_path:
         with open(summary_path, 'a') as fh:
             fh.write(table + '\n')
+
+    # fold on drain: every row released → the wave is complete; open the
+    # fold PR (its merge stays human and is the wave's completion signal)
+    if RELEASE_TAG and anchor and not DRY \
+            and all(r['state'] == 'released' and r['pkg'] in pins
+                    for r in rows):
+        existing = ghj(['pr', 'list', '-R', REPO, '--state', 'open', '--head',
+                        f'cascade/{anchor}', '--json', 'url',
+                        '--jq', '.[0].url // empty'])
+        if existing:
+            print(f'fold PR already open: {existing}')
+        else:
+            _, err, rc = gherr(['workflow', 'run', 'cascade.yml',
+                                '-f', f'fold={anchor}'])
+            print(f'{"dispatched" if rc == 0 else "failed to dispatch"} '
+                  f'fold for cascade/{anchor}'
+                  + (f' — {err.splitlines()[0]}' if err else ''), flush=True)
 
 
 if __name__ == '__main__':

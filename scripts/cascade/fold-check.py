@@ -6,8 +6,12 @@
 import json, re, sys
 
 anchor_name = sys.argv[1]
-bo = json.load(open('bo.json'))
-expected = {anchor_name} | {n for lvl in bo['levels'] for n in lvl}
+if anchor_name.startswith('catalog-'):
+    # catalog waves expect a pin for every catalog node
+    expected = set(json.load(open('cmake/deps.json'))['nodes'])
+else:
+    bo = json.load(open('bo.json'))
+    expected = {anchor_name} | {n for lvl in bo['levels'] for n in lvl}
 pinned = set(re.findall(r'set\(xp_([^\s)]+)', open('pc.txt').read()))
 missing = expected - pinned
 if missing:
