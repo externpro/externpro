@@ -81,6 +81,8 @@ IN_FLIGHT = {'dispatched', 'in-flight', 'stuck', 'blocked', 'ready'}
 # blocked, waiting, needs-dispatch) don't sustain the wave's
 # self-chain: they wait for the sparse cron or a manual re-run
 LIVE = {'dispatched', 'in-flight', 'deferred-macOS', 'ready'}
+# shorter state-column labels — internal names stay canonical
+LABEL = {'deferred-macOS': 'macOS', 'needs-dispatch': 'queued'}
 ACTED = 0  # merges + dispatches + closes + re-queues made this pass
 
 
@@ -560,11 +562,11 @@ def render(rows, target_sha, lvl):
             rel = f"[release]({r['release']})" if r['release'] != '—' else '—'
             lines.append(f"| [{r['repo']}](https://github.com/{r['repo']}) "
                          f"| {lvl.get(r['pkg'], '—')} "
-                         f"| {EMOJI[r['state']]} {r['state']} "
+                         f"| {EMOJI[r['state']]} {LABEL.get(r['state'], r['state'])} "
                          f"| {pr} | {rel} | {r['checks']} | {r['note']} |")
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
-    lines += ['', ' · '.join(f'{EMOJI[s]} {s}: {counts[s]}' for s in STATES
-                            if counts[s]), '',
+    lines += ['', ' · '.join(f'{EMOJI[s]} {LABEL.get(s, s)}: {counts[s]}'
+                            for s in STATES if counts[s]), '',
               '_re-run: `gh workflow run cascade.yml` advances the wave '
               'now; closing the issue cancels it_']
     return '\n'.join(lines)
