@@ -52,10 +52,14 @@ jobs:
           BASE="origin/${{ github.event.repository.default_branch }}"
           # resume the accumulation branch only when its unmerged delta
           # merges cleanly onto the default branch — a stale delta that
-          # conflicts would produce unmergeable sync PRs run after run;
-          # start from the default branch instead (the stale commits
-          # stay on origin/xpsync for manual recovery)
+          # conflicts would produce unmergeable sync PRs run after run,
+          # and an xpsync fully contained in the default branch has no
+          # delta to resume (resuming it would base the PR on stale
+          # history — a diverged branch that can't merge submodule
+          # bumps); start from the default branch instead (the stale
+          # commits stay on origin/xpsync for manual recovery)
           if git rev-parse --verify --quiet origin/xpsync >/dev/null \
+             && ! git merge-base --is-ancestor origin/xpsync "${BASE}" \
              && git merge-tree --write-tree "${BASE}" origin/xpsync >/dev/null 2>&1; then
             git checkout -B xpsync origin/xpsync
           else
