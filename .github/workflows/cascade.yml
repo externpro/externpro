@@ -48,8 +48,6 @@ on:
         type: string
   repository_dispatch:
     types: [cascade-seed]
-  issue_comment:
-    types: [created]
   pull_request:
     types: [closed]
   schedule:
@@ -62,7 +60,7 @@ concurrency:
   queue: max
 jobs:
   coordinate:
-    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && github.event_name != 'issue_comment' && inputs.seed != 'syncs' && inputs.seed != 'all' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && inputs.seed != 'syncs' && inputs.seed != 'all' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -447,7 +445,7 @@ jobs:
             --label cascade \
             --body "<!-- wave-anchor:${ANCHOR} -->
 
-          A catalog wave — every catalog repo syncs to \`cascade/${ANCHOR}\` with \`release:tag\`, merges, and releases in dep-level order. The wave driver advances on member releases, the schedule cadence, and \`/wave\` comments; closing this issue cancels the wave."
+          A catalog wave — every catalog repo syncs to \`cascade/${ANCHOR}\` with \`release:tag\`, merges, and releases in dep-level order. The wave driver advances on member releases and the schedule cadence (a manual \`gh workflow run cascade.yml\` re-runs discovery now); closing this issue cancels the wave."
   wave:
     needs: [drop-anchor, coordinate]
     if: >-
@@ -456,26 +454,11 @@ jobs:
        (inputs.seed == 'syncs' ||
         (inputs.seed == 'all' && needs.drop-anchor.outputs.queued != 'true'))) ||
       github.event_name == 'schedule' ||
-      github.event_name == 'repository_dispatch' ||
-      (github.event_name == 'issue_comment' &&
-       github.event.issue.pull_request == null &&
-       (startsWith(github.event.issue.title, 'sync wave:') ||
-        startsWith(github.event.issue.title, 'cascade:')) &&
-       startsWith(github.event.comment.body, '/wave') &&
-       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+      github.event_name == 'repository_dispatch')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      -
-        name: Link the run on the triggering comment
-        if: github.event_name == 'issue_comment'
-        env:
-          COMMENT: ${{ github.event.comment.body }}
-          COMMENT_ID: ${{ github.event.comment.id }}
-        run: |
-          gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -X PATCH \
-            -f body="${COMMENT} — [wave run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
       - uses: actions/checkout@v6
       -
         name: Advance the wave
@@ -483,7 +466,7 @@ jobs:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
           SEED: ${{ needs.coordinate.outputs.seed || inputs.seed }}
           ANCHOR: ${{ needs.coordinate.outputs.anchor || needs.drop-anchor.outputs.anchor }}
-          TRACKING_ISSUE: ${{ needs.coordinate.outputs.issue || (github.event_name == 'issue_comment' && github.event.issue.number) || '' }}
+          TRACKING_ISSUE: ${{ needs.coordinate.outputs.issue || '' }}
           WAVE_REPOS: ${{ needs.coordinate.outputs.repos }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_WINDOW: ${{ inputs.dispatch_window }}

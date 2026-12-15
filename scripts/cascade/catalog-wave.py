@@ -443,15 +443,15 @@ def render(rows, target_sha, lvl):
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
     lines += ['', ' · '.join(f'{EMOJI[s]} {s}: {counts[s]}' for s in STATES
                             if counts[s]), '',
-              '_re-run: comment `/wave` on this issue — advances the wave '
+              '_re-run: `gh workflow run cascade.yml` advances the wave '
               'now; closing the issue cancels it_']
     return '\n'.join(lines)
 
 
 def dependents(seed_pkg, edges, pkgs):
     """transitive dependents of seed_pkg across deps.json edges — the
-    named-seed rowset when coordinate doesn't pass WAVE_REPOS (issue
-    comments and scheduled discovery don't run the coordinator)"""
+    named-seed rowset when coordinate doesn't pass WAVE_REPOS
+    (scheduled discovery doesn't run the coordinator)"""
     out = set()
     frontier = {seed_pkg}
     while frontier:
@@ -468,10 +468,10 @@ def main():
     url, used_prefix, issue_title = find_issue(prefixes)
     if not url and SEED != 'syncs' and not ISSUE_TITLE:
         # only a syncs seed creates its own tracking issue — discovery
-        # (schedule) runs and named/all seeds just advance existing ones
+        # (schedule) runs and named/all seeds just advance existing ones;
         sys.exit('no open wave tracking issue — nothing to advance')
     global RELEASE_TAG
-    # discovery and comment runs infer the mode from the issue adopted
+    # discovery runs infer the mode from the issue adopted
     RELEASE_TAG = RELEASE_TAG or used_prefix.startswith('cascade:') \
         or issue_title.startswith('cascade:')
 
