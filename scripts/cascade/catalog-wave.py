@@ -42,6 +42,7 @@
 # --dry-run prints the table without dispatching, merging, or writing.
 import base64, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, available_timezones
 
 REPO = os.environ.get('GITHUB_REPOSITORY') or sys.exit(
     'GITHUB_REPOSITORY unset — run e.g.\n'
@@ -63,6 +64,7 @@ WAVE_REPOS = [r for r in re.split(r'[,\s]+', os.environ.get('WAVE_REPOS') or '')
 ISSUE_TITLE = os.environ.get('ISSUE_TITLE') or ''
 ANCHOR = os.environ.get('ANCHOR') or ''
 NOW = datetime.now(timezone.utc)
+LOCAL_TZ = None  # resolved once in main() from the actor's location
 
 GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
 FAILED = {'FAILURE', 'CANCELLED', 'ERROR', 'STARTUP_FAILURE', 'TIMED_OUT',
@@ -462,6 +464,49 @@ def find_issue(prefixes):
     return '', '', ''
 
 
+# majority IANA zone per US state/abbr — split states take the
+# populous side (indiana → Eastern, texas → Central, …)
+_US_TZ = {
+    'America/New_York': ('ct de dc fl ga in ky me md ma mi nh nj ny nc oh '
+                         'pa ri sc vt va wv connecticut delaware florida '
+                         'georgia indiana kentucky maine maryland '
+                         'massachusetts michigan hampshire jersey carolina '
+                         'ohio island vermont virginia'),
+    'America/Chicago': ('al ar ia il ks la mn ms mo nd ne ok sd tn tx wi '
+                        'alabama arkansas iowa illinois kansas louisiana '
+                        'minnesota mississippi missouri dakota nebraska '
+                        'oklahoma tennessee texas wisconsin'),
+    'America/Denver': ('co id mt nm ut wy colorado idaho montana mexico '
+                       'utah wyoming'),
+    'America/Los_Angeles': 'ca nv or wa california nevada oregon washington',
+    'America/Phoenix': 'az arizona',
+    'America/Anchorage': 'ak alaska',
+    'Pacific/Honolulu': 'hi hawaii',
+}
+
+
+def actor_tz():
+    """display zone for the updated-stamp: the triggering actor's
+    freeform profile location resolved against IANA city names, then
+    US state names — None (UTC-only) when it can't be mapped"""
+    actor = os.environ.get('GITHUB_TRIGGERING_ACTOR') \
+        or ghs(['api', 'user', '--jq', '.login'], token=PT)
+    loc = (actor
+           and ghs(['api', f'users/{actor}', '--jq', '.location'], token=PT)
+           or '').lower()
+    if not loc:
+        return None
+    for z in sorted(available_timezones()):
+        city = z.rsplit('/', 1)[-1].replace('_', ' ').lower()
+        if len(city) > 3 and city in loc:
+            return ZoneInfo(z)
+    words = set(re.findall(r'[a-z]+', loc))
+    for z, names in _US_TZ.items():
+        if words & set(names.split()):
+            return ZoneInfo(z)
+    return None
+
+
 def render(rows, target_sha, lvl):
     mode = ('the wave\'s sync PRs carry `release:tag` — each merge tags, '
             'builds, and publishes a release' if RELEASE_TAG else
@@ -473,7 +518,9 @@ def render(rows, target_sha, lvl):
              f'`main` moving again does not churn members), {mode}. State '
              're-derives on each advance; closing this issue cancels the '
              'wave.', '',
-             f'_updated {NOW:%Y-%m-%d %H:%M} UTC_', '',
+             '_updated ' + NOW.strftime('%Y-%m-%d %H:%M') + ' UTC'
+             + (f' · {NOW.astimezone(LOCAL_TZ):%H:%M %Z}'
+                if LOCAL_TZ else '') + '_', '',
              '| repo | level | state | sync PR | release | checks | notes |',
              '|---|---|---|---|---|---|---|']
     for s in STATES:
@@ -510,6 +557,8 @@ def dependents(seed_pkg, edges, pkgs):
 
 
 def main():
+    global LOCAL_TZ
+    LOCAL_TZ = actor_tz()
     prefixes, default_title = issue_prefixes()
     url, used_prefix, issue_title = find_issue(prefixes)
     if not url and SEED != 'syncs' and not ISSUE_TITLE:
