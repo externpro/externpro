@@ -73,10 +73,10 @@ STATES = ['blocked', 'stuck', 'dispatched', 'in-flight', 'deferred-macOS',
 EMOJI = {'synced': '✅', 'released': '🚀', 'ready': '🟢', 'in-flight': '🔵',
          'stuck': '🔴', 'blocked': '🔴', 'needs-dispatch': '⚪',
          'dispatched': '🟣', 'waiting': '⏳', 'deferred-macOS': '🟡'}
-# open-PR states occupy a dispatch-window slot — deferred-macOS is
-# exempt: a repo parked on hosted macOS capacity shouldn't hold the
-# window (that capacity is the bottleneck, not the wave's to fix)
-IN_FLIGHT = {'dispatched', 'in-flight', 'stuck', 'blocked', 'ready'}
+# open-PR states occupy a dispatch-window slot — states that can't
+# progress on their own are exempt: deferred-macOS (parked on hosted
+# macOS capacity), stuck/blocked (parked on human attention)
+IN_FLIGHT = {'dispatched', 'in-flight', 'ready'}
 # states that can still move on the next pass — parked rows (stuck,
 # blocked, waiting, needs-dispatch) don't sustain the wave's
 # self-chain: they wait for the sparse cron or a manual re-run
