@@ -469,7 +469,9 @@ def main():
     if not url and SEED != 'syncs' and not ISSUE_TITLE:
         # only a syncs seed creates its own tracking issue — discovery
         # (schedule) runs and named/all seeds just advance existing ones;
-        sys.exit('no open wave tracking issue — nothing to advance')
+        # an idle schedule tick exits quietly, an explicit seed is a failure
+        print('no open wave tracking issue — nothing to advance')
+        sys.exit(1 if SEED else 0)
     global RELEASE_TAG
     # discovery runs infer the mode from the issue adopted
     RELEASE_TAG = RELEASE_TAG or used_prefix.startswith('cascade:') \
