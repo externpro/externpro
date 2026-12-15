@@ -40,7 +40,7 @@ def main():
         sys.exit('usage: protect-xpro.py [--apply] <owner/repo>')
     repo = ARGS[0]
     base = 'repos/%s/branches/xpro/protection' % repo
-    cur = ghj(['api', base, '--silent'])
+    cur = ghj(['api', base])
     ctxs = ((cur or {}).get('required_status_checks') or {}).get('contexts') or []
     if CTX in ctxs:
         print('%s: ok' % repo)
@@ -49,7 +49,7 @@ def main():
     if not APPLY:
         print('%s: %s' % (repo, state))
         return
-    tmpl = ghj(['api', 'repos/%s/contents/.github/workflows/xpbuildstatus.yml?ref=xpro' % repo, '--silent'])
+    tmpl = ghj(['api', 'repos/%s/contents/.github/workflows/xpbuildstatus.yml?ref=xpro' % repo])
     if tmpl is None:
         print('%s: %s — xpbuildstatus.yml not on xpro, skipped' % (repo, state))
         return
