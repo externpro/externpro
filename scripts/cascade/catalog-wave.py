@@ -472,18 +472,18 @@ def issue_prefixes():
 
 
 def find_issue(prefixes):
-    """→ (issue url, prefix that matched, issue title) — all empty when
-    no wave open"""
+    """→ (issue url, prefix that matched, issue title, createdAt) —
+    all empty when no wave open"""
     if TRACKING_ISSUE:
         res = ghj(['issue', 'view', TRACKING_ISSUE, '-R', REPO,
-                   '--json', 'url,state,title'])
+                   '--json', 'url,state,title,createdAt'])
         if res and res.get('state') == 'OPEN':
-            return res['url'], '', res.get('title', '')
-        return '', '', ''
+            return res['url'], '', res.get('title', ''), res.get('createdAt', '')
+        return '', '', '', ''
     for p in prefixes:
         res = ghj(['issue', 'list', '-R', REPO, '--state', 'open', '--search',
                    f'"{p}" in:title', '--limit', '10',
-                   '--json', 'url,title']) or []
+                   '--json', 'url,title,createdAt']) or []
         for it in res:
             # wave issues carry a one-token name ('cascade: fmt-xpv…') —
             # multi-word 'cascade:' titles are feature issues, not waves,
@@ -491,8 +491,8 @@ def find_issue(prefixes):
             if p == 'cascade:' \
                     and not re.fullmatch(r'cascade: \S+', it['title']):
                 continue
-            return it['url'], p, it['title']
-    return '', '', ''
+            return it['url'], p, it['title'], it.get('createdAt', '')
+    return '', '', '', ''
 
 
 # majority IANA zone per US state/abbr — split states take the
@@ -517,32 +517,57 @@ _US_TZ = {
 
 
 def actor_tz():
-    """display zone for the updated-stamp: the triggering actor's
-    freeform profile location resolved against IANA city names, then
-    US state names — None (UTC-only) when it can't be mapped"""
-    actor = os.environ.get('GITHUB_TRIGGERING_ACTOR') \
-        or ghs(['api', 'user', '--jq', '.login'], token=PT)
-    loc = (actor
-           and ghs(['api', f'users/{actor}', '--jq', '.location'], token=PT)
-           or '').lower()
-    if not loc:
-        return None
-    for z in sorted(available_timezones()):
-        city = z.rsplit('/', 1)[-1].replace('_', ' ').lower()
-        if len(city) > 3 and city in loc:
-            return ZoneInfo(z)
-    words = set(re.findall(r'[a-z]+', loc))
-    for z, names in _US_TZ.items():
-        if words & set(names.split()):
-            return ZoneInfo(z)
+    """display zone for the updated-stamp: first resolvable profile
+    location wins — triggering actor, dispatch sender, local user, then
+    the most recent pusher to main (self-chained and scheduled runs
+    trigger as github-actions[bot], which has no location). IANA city
+    names, then US state names — None (UTC-only) when nothing maps"""
+    cands = [os.environ.get('GITHUB_TRIGGERING_ACTOR'),
+             os.environ.get('GITHUB_ACTOR')]
+    evpath = os.environ.get('GITHUB_EVENT_PATH')
+    if evpath:
+        try:
+            ev = json.load(open(evpath))
+            cands.append((ev.get('sender') or {}).get('login'))
+        except (OSError, json.JSONDecodeError):
+            pass
+    cands += [ghs(['api', 'user', '--jq', '.login'], token=PT),
+              ghs(['api', f'repos/{REPO}/commits/main',
+                   '--jq', '.committer.login'], token=PT)]
+    for actor in cands:
+        if not actor or actor.endswith('[bot]'):
+            continue
+        loc = (ghs(['api', f'users/{actor}', '--jq', '.location'], token=PT)
+               or '').lower()
+        if not loc:
+            continue
+        for z in sorted(available_timezones()):
+            city = z.rsplit('/', 1)[-1].replace('_', ' ').lower()
+            if len(city) > 3 and city in loc:
+                return ZoneInfo(z)
+        words = set(re.findall(r'[a-z]+', loc))
+        for z, names in _US_TZ.items():
+            if words & set(names.split()):
+                return ZoneInfo(z)
     return None
 
 
-def render(rows, target_sha, lvl):
+def render(rows, target_sha, lvl, opened=''):
+    """opened = issue createdAt iso — the wave's age prints under the
+    updated-stamp"""
     mode = ('the wave\'s sync PRs carry `release:tag` — each merge tags, '
             'builds, and publishes a release' if RELEASE_TAG else
             'merging without `release:tag` — merges dead-end (no tag, no '
             'build, no release)')
+    age = ''
+    if opened:
+        try:
+            d = NOW - datetime.fromisoformat(opened.replace('Z', '+00:00'))
+            age = (f'{d.days}d {d.seconds // 3600}h' if d.days
+                   else f'{d.seconds // 3600}h {d.seconds % 3600 // 60}m'
+                   if d.seconds >= 3600 else f'{d.seconds // 60}m')
+        except ValueError:
+            pass
     lines = [f'<!-- wave-target:{target_sha} -->', '',
              'A catalog wave: member repos syncing to externpro '
              f'`{target_sha[:10]}` (the wave\'s pinned baseline — externpro '
@@ -551,7 +576,8 @@ def render(rows, target_sha, lvl):
              'wave.', '',
              '_updated ' + NOW.strftime('%Y-%m-%d %H:%M') + ' UTC'
              + (f' · {NOW.astimezone(LOCAL_TZ):%H:%M %Z}'
-                if LOCAL_TZ else '') + '_', '',
+                if LOCAL_TZ else '') + '_',
+             (f'_wave open {age}_' if age else ''), '',
              '| repo | level | state | sync PR | release | checks | notes |',
              '|---|---|---|---|---|---|---|']
     for s in STATES:
@@ -591,7 +617,7 @@ def main():
     global LOCAL_TZ, ACTED
     LOCAL_TZ = actor_tz()
     prefixes, default_title = issue_prefixes()
-    url, used_prefix, issue_title = find_issue(prefixes)
+    url, used_prefix, issue_title, opened = find_issue(prefixes)
     if not url and SEED != 'syncs' and not ISSUE_TITLE:
         # only a syncs seed creates its own tracking issue — discovery
         # (schedule) runs and named/all seeds just advance existing ones;
@@ -695,7 +721,7 @@ def main():
 
     # log the status table before the paced merge/dispatch loops so a run
     # doesn't sit silent; re-rendered below for the issue PATCH
-    table = render(rows, target_sha, lvl)
+    table = render(rows, target_sha, lvl, opened)
     print(table)
 
     # merge the all-green set first — every merge frees a window slot for
@@ -802,12 +828,13 @@ def main():
 
     # merge/dispatch/sweep notes landed after the printed table —
     # re-render so the issue PATCH carries the final state
-    table = render(rows, target_sha, lvl)
+    table = render(rows, target_sha, lvl, opened)
 
     # tracking issue: reuse the open wave issue, else create
     if DRY:
         return
     if not url:
+        opened = NOW.isoformat()
         url, rc = gh(['issue', 'create', '-R', REPO, '--title', default_title,
                       '--body', table], check=False)
         if rc != 0:
