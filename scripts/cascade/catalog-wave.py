@@ -69,8 +69,8 @@ LOCAL_TZ = None  # resolved once in main() from the actor's location
 GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
 FAILED = {'FAILURE', 'CANCELLED', 'ERROR', 'STARTUP_FAILURE', 'TIMED_OUT',
           'ACTION_REQUIRED', 'STALE'}
-STATES = ['blocked', 'stuck', 'waiting', 'deferred-macos', 'needs-dispatch',
-          'dispatched', 'in-flight', 'ready', 'synced', 'released']
+STATES = ['blocked', 'stuck', 'dispatched', 'in-flight', 'deferred-macos',
+          'ready', 'synced', 'released', 'needs-dispatch', 'waiting']
 EMOJI = {'synced': '✅', 'released': '🚀', 'ready': '🟢', 'in-flight': '🔵',
          'stuck': '🔴', 'blocked': '🔴', 'needs-dispatch': '⚪',
          'dispatched': '🟣', 'waiting': '⏳', 'deferred-macos': '🟡'}
