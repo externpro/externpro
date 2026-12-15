@@ -197,7 +197,7 @@ jobs:
           ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
           # the cascade's seed is the anchor (name-tag) — for member
           # invocations the input seed is a dependent, not the seeder
-          SEEDDISP="${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}"
+          SEEDDISP="${ANCHOR_NAME}@${ANCHOR#"${ANCHOR_NAME}-"}"
           URL=$(gh issue list --state open --search "\"cascade: ${ANCHOR}\" in:title" --json url --jq '.[0].url // empty')
           if [ -z "${URL}" ]; then
             URL=$(gh issue create \
@@ -349,7 +349,7 @@ jobs:
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
           ANCHOR_NAME="${{ steps.anchor.outputs.anchor_name }}"
           touch ready.txt
-          python3 scripts/cascade/wavefront.py "$ANCHOR" "${ANCHOR_NAME}@${ANCHOR#${ANCHOR_NAME}-}" > wavefront.md
+          python3 scripts/cascade/wavefront.py "$ANCHOR" "${ANCHOR_NAME}@${ANCHOR#"${ANCHOR_NAME}-"}" > wavefront.md
           cat wavefront.md
           gh issue edit "${{ steps.issue.outputs.num }}" --body-file wavefront.md
       -
@@ -564,7 +564,7 @@ jobs:
             TAG=""
           else
             ANCHOR_NAME="${SEED%-xpv*}"
-            TAG="${SEED#${ANCHOR_NAME}-}"
+            TAG="${SEED#"${ANCHOR_NAME}-"}"
           fi
           if [[ "${SEED}" != catalog-* ]] && { [ "${ANCHOR_NAME}" = "${SEED}" ] || [ "${TAG}" = "${SEED}" ]; }; then
             echo "Error: fold/abort must be <name>-<tag> or <name>@<tag> (e.g. fmt-xpv12.1.0.6), got '${IN}'" >&2
@@ -822,7 +822,7 @@ jobs:
           while IFS=$'\t' read -r num title; do
             a="${title#cascade: }"            # name-tag
             case "${a}" in *" "*) continue ;; esac   # feature issues ("cascade: coordinator") aren't seeds
-            an="${a%-xpv*}"; tag="${a#${an}-}"
+            an="${a%-xpv*}"; tag="${a#"${an}-"}"
             [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
             GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
               && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained after merge of \`${DESC}\` — re-dispatched" \
@@ -859,7 +859,7 @@ jobs:
           while IFS=$'\t' read -r num title; do
             a="${title#cascade: }"            # name-tag
             case "${a}" in *" "*) continue ;; esac   # feature issues ("cascade: coordinator") aren't seeds
-            an="${a%-xpv*}"; tag="${a#${an}-}"
+            an="${a%-xpv*}"; tag="${a#"${an}-"}"
             [ "${an}" != "${a}" ] || { echo "::warning::could not parse seed from '${title}' — skipping"; continue; }
             GH_TOKEN="${PTOKEN}" gh workflow run cascade.yml -R "${GITHUB_REPOSITORY}" -f "seed=${an}@${tag}" \
               && gh issue comment -R "${GITHUB_REPOSITORY}" "${num}" --body "drained by scheduled sweep — re-dispatched" \
