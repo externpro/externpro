@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: 'seed pkg@tag (e.g. fmt@xpv12.1.0.6)'
+        description: 'seed: pkg@tag (e.g. fmt@xpv12.1.0.6), all, or syncs'
         required: false
         type: string
       fold:
@@ -23,10 +23,15 @@ on:
         type: boolean
         default: false
       auto_merge:
-        description: 'enable auto-merge on generated PRs (repo var AUTO_MERGE also works)'
+        description: 'merge all-green sync PRs on every advance (default on; uncheck for report-only)'
         required: false
         type: boolean
-        default: false
+        default: true
+      dispatch_window:
+        description: 'member repos in flight at once (sized to hosted macos concurrency)'
+        required: false
+        type: string
+        default: '5'
       dispatch_pace_seconds:
         description: 'seconds to sleep between member-repo dispatches (0 = burst)'
         required: false
@@ -37,13 +42,8 @@ on:
         required: false
         type: string
         default: '5'
-      retry_macos:
-        description: 'sync wave: re-run failed jobs on cancelled macos runs instead of waiving'
-        required: false
-        type: boolean
-        default: false
       baseline:
-        description: 'sync wave: externpro ref/sha the fleet syncs to (default: main head at first run)'
+        description: 'wave: externpro ref/sha the fleet syncs to (default: main head at first run)'
         required: false
         type: string
   repository_dispatch:
@@ -437,13 +437,17 @@ jobs:
             || echo "::warning::could not enable auto-merge (repo may not allow it)"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
-  syncwave:
+  wave:
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.seed == 'syncs') ||
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.seed == 'syncs' || inputs.seed == 'all')) ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'repository_dispatch' ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request == null &&
-       startsWith(github.event.issue.title, 'sync wave:') &&
-       startsWith(github.event.comment.body, '/syncs') &&
+       (startsWith(github.event.issue.title, 'sync wave:') ||
+        startsWith(github.event.issue.title, 'cascade:')) &&
+       startsWith(github.event.comment.body, '/wave') &&
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     env:
@@ -457,26 +461,19 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -X PATCH \
-            -f body="${COMMENT} — [sync wave run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            -f body="${COMMENT} — [wave run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
       - uses: actions/checkout@v6
       -
-        name: Sync wave
+        name: Advance the wave
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
+          SEED: ${{ inputs.seed }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
+          DISPATCH_WINDOW: ${{ inputs.dispatch_window }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
           MERGE_PACE_SECONDS: ${{ inputs.merge_pace_seconds }}
-          RETRY_MACOS: ${{ inputs.retry_macos }}
           BASELINE: ${{ inputs.baseline }}
-          COMMENT: ${{ github.event.comment.body }}
-        run: |
-          if [ "${{ github.event_name }}" = "issue_comment" ]; then
-            # a comment means push the wave: re-queue starved macos jobs;
-            # `/syncs merge` also merges the ready + waivable set
-            export RETRY_MACOS=true
-            echo "${COMMENT}" | grep -qw merge && export AUTO_MERGE=true
-          fi
-          python3 scripts/cascade/syncwave.py
+        run: python3 scripts/cascade/catalog-wave.py
   fold:
     if: github.event_name == 'workflow_dispatch' && (inputs.fold != '' || inputs.abort == true)
     runs-on: ubuntu-latest
