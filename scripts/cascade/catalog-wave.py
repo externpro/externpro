@@ -626,11 +626,15 @@ def main():
                            '--json', 'body', '--jq', '.body'])[0]
         m = re.search(r'(?:wave|syncwave)-target:([0-9a-f]{40})', body or '')
         target_sha = m.group(1) if m else None
-    if not target_sha:
-        # an already-dispatched sync PR's .externpro gitlink records what the
-        # wave actually synced to — pinning current main instead would mark
-        # every merged member behind the baseline if main moved between
-        # dispatching and this run
+    if not target_sha and url:
+        # resuming a wave whose issue lacks the target marker: an
+        # already-dispatched sync PR's .externpro gitlink records what
+        # the wave actually synced to — pinning current main instead
+        # would mark every merged member behind the baseline if main
+        # moved between dispatching and this run. a FRESH wave (no
+        # tracking issue yet) must pin main below — adopting here
+        # would let any coincidental open sync PR shrink the wave's
+        # payload to that PR's stale delta
         for pkg in rowset:
             r = repo_of[pkg]
             prs = ghj(['pr', 'list', '-R', r, '--state', 'open', '--limit', '5',
