@@ -31,7 +31,7 @@ on:
         description: 'member repos in flight at once (sized to hosted macos concurrency)'
         required: false
         type: string
-        default: '5'
+        default: '10'
       dispatch_pace_seconds:
         description: 'seconds to sleep between member-repo dispatches (0 = burst)'
         required: false
@@ -51,7 +51,7 @@ on:
   pull_request:
     types: [closed]
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '*/20 * * * *'
 concurrency:
   group: cascade
   # pending runs hold member pins — queue:max keeps up to 100 waiting
@@ -60,7 +60,7 @@ concurrency:
   queue: max
 jobs:
   coordinate:
-    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && inputs.seed != 'syncs' && inputs.seed != 'all' && (github.event_name == 'repository_dispatch' || (inputs.fold == '' && inputs.abort != true))
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && inputs.seed != 'syncs' && inputs.seed != 'all' && (github.event_name == 'repository_dispatch' || (inputs.seed != '' && inputs.fold == '' && inputs.abort != true))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -451,7 +451,8 @@ jobs:
     if: >-
       always() && (
       (github.event_name == 'workflow_dispatch' &&
-       (inputs.seed == 'syncs' ||
+       inputs.fold == '' && inputs.abort != true &&
+       (inputs.seed == 'syncs' || inputs.seed == '' ||
         (inputs.seed == 'all' && needs.drop-anchor.outputs.queued != 'true'))) ||
       github.event_name == 'schedule' ||
       github.event_name == 'repository_dispatch')
