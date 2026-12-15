@@ -100,6 +100,13 @@ def ghj(args, token=None):
         return None
 
 
+def ghs(args, token=None):
+    """gh api --jq scalar (sha/status strings aren't JSON — json.loads
+    on a bare 'ahead' or sha raises, so ghj can't read them)"""
+    out, _ = gh(args, token)
+    return out or None
+
+
 def catalog():
     """deps.json on main → ({pkg: owner/repo}, edges)"""
     raw, _ = gh(['api', f'repos/{REPO}/contents/cmake/deps.json', '--jq', '.content'])
@@ -297,6 +304,45 @@ def repo_state(pkg, repo, target_sha):
                '--json', 'number,url,headRefName,headRefOid,mergeable,createdAt'], token=PT) or []
     pr = next((p for p in prs if p['headRefName'].startswith('xpsync-')), None)
     if pr:
+        # an open PR can be green yet STALE — built against an externpro
+        # delta that predates this wave's baseline; merging it ships
+        # stale content under a fresh-looking green build. freshness =
+        # the PR head's .externpro gitlink meets the same membership
+        # test as a synced repo's: syncs waves require it at or past
+        # the pinned baseline; tag waves require it on the anchor,
+        # ahead of main
+        gl = ghs(['api', f'repos/{repo}/contents/.externpro'
+                  f'?ref={pr["headRefOid"]}', '--jq', '.sha'], token=PT)
+        fresh = None  # undetermined → don't close on a transient API miss
+        if gl:
+            rel = ghs(['api', f'repos/{REPO}/compare/{gl}...{target_sha}',
+                       '--jq', '.status'], token=PT)
+            if RELEASE_TAG:
+                rel_main = ghs(
+                    ['api', f'repos/{REPO}/compare/main...{gl}',
+                     '--jq', '.status'], token=PT)
+                if rel and rel_main:
+                    fresh = (rel in ('ahead', 'identical')
+                             and rel_main == 'ahead')
+            elif rel:
+                fresh = rel in ('behind', 'identical')
+        if fresh is False:
+            rel_note = (f'{rel} vs anchor, {rel_main} vs main'
+                        if RELEASE_TAG else f'{rel} vs baseline')
+            note = (f'sync PR #{pr["number"]} predates wave baseline '
+                    f'{target_sha[:10]} (gitlink {gl[:10]}: {rel_note})')
+            if PT and not DRY:
+                gh(['pr', 'close', str(pr['number']), '-R', repo,
+                    '--delete-branch',
+                    '-c', 'closing — .externpro delta predates this '
+                          "wave's baseline; a fresh sync PR is being "
+                          'dispatched'], token=PT)
+                note += ' — closed'
+            else:
+                note += ' — would close'
+            row.update(state='needs-dispatch', url=pr['url'],
+                       note=note, num=pr['number'])
+            return row
         state, summary, note = classify(repo, pr)
         row.update(state=state, url=pr['url'], checks=summary, note=note,
                    num=pr['number'])
@@ -315,16 +361,16 @@ def repo_state(pkg, repo, target_sha):
         # stays blocked pending that fix — no dispatch needed
         row.update(state='needs-dispatch', note=f'last [sync failed]({run["url"]})')
         return row
-    gitlink = ghj(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
+    gitlink = ghs(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
     if RELEASE_TAG:
         # membership test, same as the coordinator's: synced means the
         # .externpro gitlink sits on the cascade branch — ancestor-or-equal
         # of the anchor tip AND NOT an ancestor of main (a gitlink on main
         # means the repo never synced onto the anchor)
-        on_anchor = gitlink and ghj(
+        on_anchor = gitlink and ghs(
             ['api', f'repos/{REPO}/compare/{gitlink}...{target_sha}',
              '--jq', '.status'], token=PT) in ('ahead', 'identical')
-        ahead_main = gitlink and ghj(
+        ahead_main = gitlink and ghs(
             ['api', f'repos/{REPO}/compare/main...{gitlink}',
              '--jq', '.status'], token=PT) == 'ahead'
         row['state'] = 'synced' if (on_anchor and ahead_main) else 'needs-dispatch'
@@ -332,7 +378,7 @@ def repo_state(pkg, repo, target_sha):
         # is the repo's pinned sha at-or-past the wave baseline? compare
         # inside externpro: 'behind'/'identical' → at-or-past → synced;
         # 'ahead' (baseline ahead of pin) or 'diverged' → needs-dispatch
-        rel = ghj(['api', f'repos/{REPO}/compare/{gitlink}...{target_sha}',
+        rel = ghs(['api', f'repos/{REPO}/compare/{gitlink}...{target_sha}',
                    '--jq', '.status'], token=PT)
         row['state'] = 'synced' if rel in ('behind', 'identical') else 'needs-dispatch'
     elif gitlink == target_sha:
@@ -544,7 +590,7 @@ def main():
                        if p['headRefName'].startswith('xpsync-')), None)
             if not br:
                 continue
-            target_sha = ghj(['api', f'repos/{r}/contents/.externpro?ref={br}',
+            target_sha = ghs(['api', f'repos/{r}/contents/.externpro?ref={br}',
                               '--jq', '.sha'], token=PT)
             if target_sha:
                 print(f'wave baseline {target_sha[:10]} adopted from '
@@ -651,7 +697,7 @@ def main():
         for r in rows:
             if r['state'] != 'synced':
                 continue
-            rel = ghj(['api', f'repos/{r["repo"]}/compare/xpro...xpsync',
+            rel = ghs(['api', f'repos/{r["repo"]}/compare/xpro...xpsync',
                        '--jq', '.status'], token=PT)
             if rel not in ('behind', 'identical'):
                 continue
@@ -705,7 +751,7 @@ def main():
     if RELEASE_TAG and anchor and not DRY \
             and all(r['state'] == 'released' and r['pkg'] in pins
                     for r in rows):
-        existing = ghj(['pr', 'list', '-R', REPO, '--state', 'open', '--head',
+        existing = ghs(['pr', 'list', '-R', REPO, '--state', 'open', '--head',
                         f'cascade/{anchor}', '--json', 'url',
                         '--jq', '.[0].url // empty'])
         if existing:
