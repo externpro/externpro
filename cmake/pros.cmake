@@ -172,8 +172,8 @@ set(ap_Protobuf protobuf)
 set(xp_rapidjson REPO github.com/externpro/rapidjson TAG xpv1.1.0-763.6
   MANIFEST_HASH SHA256=a46b08c48c230aae459b78e7a8ce00f0b104f74fa6fcb1f29b0e2e8845dd8a99
   )
-set(xp_rapidxml REPO github.com/externpro/rapidxml TAG xpv1.13.4
-  MANIFEST_HASH SHA256=5ea7e0a509984b8c2b9b50687e0642bddf75b6321dfceda1bd21e6600e2ce812
+set(xp_rapidxml REPO github.com/externpro/rapidxml TAG xpv1.13.5
+  MANIFEST_HASH SHA256=05c5da523c4e07b88b2733379a4c5101ba3704241d48d4051f2055d291ff6be7
   )
 set(xp_shapelib REPO github.com/externpro/shapelib TAG xpv1.2.10.4
   MANIFEST_HASH SHA256=4df947bb736695e996e3d84d43ee46c6fd8cd16b84362bb80754c3c602c4dc83
