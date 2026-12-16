@@ -23,9 +23,11 @@ jobs:
           # with compiler-image bumps and platform sets differ per repo, so
           # this posts one stable 'xpbuild-status' check that branch
           # protection can require fleet-wide: green iff every job in the
-          # completed xpBuild run succeeded or was skipped
+          # completed xpBuild run succeeded or was skipped. a previously
+          # posted xpbuild-status check-run shows up in the run's jobs
+          # listing — exclude it or one failure post could never recover
           BAD=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length')
+            --jq '[.jobs[] | select(.name != "xpbuild-status" and .conclusion != "success" and .conclusion != "skipped")] | length')
           CONCL=success
           [ "${BAD}" -eq 0 ] || CONCL=failure
           gh api "repos/${GITHUB_REPOSITORY}/check-runs" -X POST \
@@ -63,8 +65,8 @@ jobs:
             || { echo "run itself cancelled — human abort, not re-queuing"; exit 0; }
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" > jobs.json
           CANC=$(jq '[.jobs[] | select(.conclusion == "cancelled" and (.name | startswith("macos")))] | length' jobs.json)
-          OCANC=$(jq '[.jobs[] | select(.conclusion == "cancelled" and (.name | startswith("macos") | not))] | length' jobs.json)
-          FAIL=$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length' jobs.json)
+          OCANC=$(jq '[.jobs[] | select(.conclusion == "cancelled" and (.name | startswith("macos") | not) and .name != "xpbuild-status")] | length' jobs.json)
+          FAIL=$(jq '[.jobs[] | select((.conclusion == "failure" or .conclusion == "timed_out") and .name != "xpbuild-status")] | length' jobs.json)
           [ "${CANC}" -gt 0 ] || { echo "no cancelled macOS jobs — nothing to re-queue"; exit 0; }
           [ "${OCANC}" -eq 0 ] || { echo "${OCANC} non-macOS job(s) cancelled — human abort, not re-queuing"; exit 0; }
           [ "${FAIL}" -eq 0 ] || { echo "${FAIL} failed job(s) — real breakage, not re-queuing"; exit 0; }
