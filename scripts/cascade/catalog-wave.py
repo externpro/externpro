@@ -197,11 +197,12 @@ def pr_checks(repo, sha):
 
 
 def classify(repo, pr):
-    """open sync PR → (state, checks-summary, note); may re-queue a
-    cancelled macOS run as a side effect (deferred-macOS recovery)"""
+    """open sync PR → (state, checks-summary, note, prq); may re-queue a
+    cancelled macOS run as a side effect (deferred-macOS recovery).
+    prq = the PR run's re-queue count (attempts - 1)"""
     global ACTED
     if pr.get('mergeable') == 'CONFLICTING':
-        return 'blocked', '—', 'CONFLICTING — needs a re-sync or manual rebase'
+        return 'blocked', '—', 'CONFLICTING — needs a re-sync or manual rebase', 0
     checks = pr_checks(repo, pr['headRefOid'])
     p = q = mp = mr = mc = f = 0
     cancelled_run = None
@@ -230,7 +231,7 @@ def classify(repo, pr):
     age = age_min(pr.get('createdAt'))
     if not checks:
         if age < MACOS_MIN:
-            return 'in-flight', summary, 'no checks yet'
+            return 'in-flight', summary, 'no checks yet', 0
         # zombie — a queued workflow run that never produced jobs, or
         # nothing ever triggered; must NOT merge (no CI coverage)
         wr = (ghj(['api', f'repos/{repo}/actions/runs'
@@ -247,7 +248,7 @@ def classify(repo, pr):
                 return 'in-flight', summary, \
                     'check-runs listing empty but ' \
                     f'{run_md(repo, wr[0]["id"])} has {njobs} job(s)' \
-                    ' — transient API miss'
+                    ' — transient API miss', 0
         # GitHub force-disables Actions on forks (upstream scheduled CI) —
         # the run records queued but never schedules; rest lies (enabled:
         # true) so hint at the probable cause instead of asserting it
@@ -256,11 +257,11 @@ def classify(repo, pr):
         note = (f'[run {wr[0]["id"]}]({wr[0]["html_url"]}) {wr[0]["status"]} '
                 f'{age_min(wr[0]["created_at"])}m — no jobs{fork}'
                 if wr else f'no workflow runs triggered{fork}')
-        return 'stuck', summary, note
+        return 'stuck', summary, note, 0
     if f:
-        return 'blocked', summary, f'{f} check(s) failed'
+        return 'blocked', summary, f'{f} check(s) failed', 0
     if q:
-        return 'in-flight', summary, ''
+        return 'in-flight', summary, '', 0
     if mp + mr + mc:
         # only macOS outstanding — running on a hosted runner, queued
         # behind capacity, or cancelled-for-capacity; only the queued/
@@ -269,12 +270,11 @@ def classify(repo, pr):
             (m.group(1) for c in checks if c['name'].startswith('macos')
              for m in [re.search(r'/runs/(\d+)/job/', c.get('link') or '')]
              if m), None)
-        att = run_attempts(repo, macos_run)
-        req = f' · re-queued ×{att - 1}' if att > 1 else ''
+        prq = max(run_attempts(repo, macos_run) - 1, 0)
         if mr:
-            return 'running-macOS', summary, 'only macOS outstanding' + req
+            return 'running-macOS', summary, 'only macOS outstanding', prq
         if mp:
-            return 'deferred-macOS', summary, 'only macOS outstanding' + req
+            return 'deferred-macOS', summary, 'only macOS outstanding', prq
         if mc and cancelled_run:
             if PT and not DRY:
                 _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'],
@@ -283,14 +283,14 @@ def classify(repo, pr):
                     ACTED += 1
                     return 'deferred-macOS', summary, \
                         're-queued cancelled macOS ' \
-                        + run_md(repo, cancelled_run) + req
+                        + run_md(repo, cancelled_run), prq
                 return 'deferred-macOS', summary, \
-                    'macOS re-queue failed on ' + run_md(repo, cancelled_run)
+                    'macOS re-queue failed on ' + run_md(repo, cancelled_run), prq
             return 'deferred-macOS', summary, \
-                f'would re-queue {run_md(repo, cancelled_run)}'
+                f'would re-queue {run_md(repo, cancelled_run)}', prq
         return 'deferred-macOS', summary, \
-            'macOS cancelled — no run id to re-queue'
-    return 'ready', summary, ''
+            'macOS cancelled — no run id to re-queue', prq
+    return 'ready', summary, '', 0
 
 
 def resolve_anchor(issue_title, issue_body):
@@ -315,8 +315,9 @@ def anchor_pins(anchor):
 
 
 def release_probe(repo):
-    """tag-mode 'released' check → (released?, release url): the newest
-    merged xpsync-* PR's merge timestamp vs the repo's latest release"""
+    """tag-mode 'released' check → (released?, release url, mergedAt):
+    the newest merged xpsync-* PR's merge timestamp vs the repo's
+    latest release"""
     prs = ghj(['pr', 'list', '-R', repo, '--state', 'merged', '--limit', '5',
                '--json', 'url,headRefName,mergedAt'], token=PT) or []
     pr = next((p for p in prs if p['headRefName'].startswith('xpsync-')), None)
@@ -324,7 +325,7 @@ def release_probe(repo):
                '--json', 'url,publishedAt'], token=PT) or []
     rel = rel[0] if rel else {}
     if pr and rel.get('publishedAt', '') > (pr.get('mergedAt') or ''):
-        return True, rel['url']
+        return True, rel['url'], pr['mergedAt']
     # a draft release built after the sync merge is a member held back by
     # repo settings, not a check — publish it so the release event fires
     # (the coordinator's drafts step does this for named seeds but is
@@ -342,8 +343,25 @@ def release_probe(repo):
                             '--json', 'url'], token=PT) or [{}])[0]
                 print(f'{repo}: published draft release {d["tagName"]}',
                       flush=True)
-                return True, rel.get('url', '')
-    return False, rel.get('url', '')
+                return True, rel.get('url', ''), pr['mergedAt']
+    return False, rel.get('url', ''), (pr or {}).get('mergedAt', '')
+
+
+def tag_build(repo, merged_at):
+    """→ (tag, url, attempts) for the tag build following a sync merge:
+    the newest xpBuild run on an xpv* ref that postdates the merge —
+    head_branch IS the tag name. None while the tag isn't minted or
+    the build hasn't started"""
+    runs = (ghj(['api', f'repos/{repo}/actions/workflows/xpbuild.yml'
+                     '/runs?per_page=10'], token=PT) or {}) \
+        .get('workflow_runs', [])
+    run = next((r for r in runs
+                if r['head_branch'].startswith('xpv')
+                and r['created_at'] > (merged_at or '')), None)
+    if not run:
+        return None
+    return (run['head_branch'], run['html_url'],
+            max((run.get('run_attempt') or 1) - 1, 0))
 
 
 def repo_state(pkg, repo, target_sha):
@@ -352,6 +370,7 @@ def repo_state(pkg, repo, target_sha):
     moving again doesn't re-orphan merged repos)"""
     global ACTED
     row = {'repo': repo, 'pkg': pkg, 'state': '', 'url': '', 'release': '—',
+           'rel_label': 'release', 'prq': 0, 'relq': 0,
            'checks': '—', 'note': '', 'num': 0}
     prs = ghj(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '5',
                '--json', 'number,url,headRefName,headRefOid,mergeable,createdAt'], token=PT) or []
@@ -398,9 +417,9 @@ def repo_state(pkg, repo, target_sha):
             row.update(state='needs-dispatch', url=pr['url'],
                        note=note, num=pr['number'])
             return row
-        state, summary, note = classify(repo, pr)
+        state, summary, note, prq = classify(repo, pr)
         row.update(state=state, url=pr['url'], checks=summary, note=note,
-                   num=pr['number'])
+                   num=pr['number'], prq=prq)
         return row
     run = ghj(['run', 'list', '-R', repo, '--workflow', 'xpsync.yml', '--limit', '1',
                '--json', 'status,conclusion,url'], token=PT)
@@ -444,10 +463,22 @@ def repo_state(pkg, repo, target_sha):
     if row['state'] == 'synced' and RELEASE_TAG:
         # under release_tag the wave's done-state is a published release:
         # synced means the sync PR merged — now watch the tag→build→
-        # release pipeline until a release post-dates the merge
-        done, rel_url = release_probe(repo)
+        # release pipeline until a release post-dates the merge. the
+        # release cell tracks that pipeline: the tag build's run while
+        # it builds ([<tag> build] + its re-queue count), then the
+        # release itself labelled by tag once published
+        done, rel_url, merged_at = release_probe(repo)
         row['state'] = 'released' if done else 'in-flight'
-        row['release'] = rel_url or '—'
+        tb = tag_build(repo, merged_at)
+        if tb:
+            row['relq'] = tb[2]
+        if done and rel_url:
+            row['release'], row['rel_label'] = rel_url, \
+                rel_url.rsplit('/', 1)[-1]
+        elif tb:
+            row['release'], row['rel_label'] = tb[1], f'{tb[0]} build'
+        else:
+            row['release'] = rel_url or '—'
         row['note'] = row['note'] or ('' if done else 'tag/release pending')
     if not row['url'] and (row['state'] == 'synced'
                            or (RELEASE_TAG and row['state']
@@ -476,8 +507,7 @@ def repo_state(pkg, repo, target_sha):
                        f'?head_sha={mpr["headRefOid"]}&per_page=10'],
                       token=PT) or {}).get('workflow_runs', [])
             att = max((r.get('run_attempt') or 1 for r in wr), default=1)
-            if att > 1:
-                row['note'] += f' · macOS re-queued ×{att - 1}'
+            row['prq'] = att - 1
     return row
 
 
@@ -491,11 +521,12 @@ def seed_row(anchor, pkgs):
         return None
     row = {'repo': repo, 'pkg': name, 'state': 'released', 'url': '',
            'release': f'https://github.com/{repo}/releases/tag/xpv{tag}',
+           'rel_label': f'xpv{tag}', 'prq': 0, 'relq': 0,
            'checks': '—', 'note': 'wave seed', 'num': 0}
     mpr = next((p for p in (ghj(['pr', 'list', '-R', repo,
                                  '--state', 'merged', '--limit', '5',
                                  '--json',
-                                 'number,url,headRefName,headRefOid'],
+                                 'number,url,headRefName,headRefOid,mergedAt'],
                                 token=PT) or [])
                 if p['headRefName'].startswith('xpsync-')), None)
     if mpr:
@@ -504,6 +535,14 @@ def seed_row(anchor, pkgs):
                 if c['state'] in GREEN)
         if g:
             row['checks'] = f'{g} green'
+        wr = (ghj(['api', f'repos/{repo}/actions/runs'
+                   f'?head_sha={mpr["headRefOid"]}&per_page=10'],
+                  token=PT) or {}).get('workflow_runs', [])
+        row['prq'] = max((r.get('run_attempt') or 1 for r in wr),
+                         default=1) - 1
+        tb = tag_build(repo, mpr['mergedAt'])
+        if tb:
+            row['relq'] = tb[2]
     return row
 
 
@@ -660,18 +699,23 @@ def render(rows, target_sha, lvl, opened=''):
              + (f' · {NOW.astimezone(LOCAL_TZ):%H:%M %Z}'
                 if LOCAL_TZ else '') + '_',
              (f'_wave open {age}_' if age else ''), '',
-             '| repo | level | state | sync PR | release | checks | notes |',
+             '| repo | level | state | sync PR | checks | release | notes |',
              '|---|---|---|---|---|---|---|']
     for s in STATES:
         for r in rows:
             if r['state'] != s:
                 continue
             pr = f"[#{r['num']}]({r['url']})" if r['url'] else '—'
-            rel = f"[release]({r['release']})" if r['release'] != '—' else '—'
+            if r['url'] and r.get('prq'):
+                pr += f" reQx{r['prq']}"
+            rel = (f"[{r.get('rel_label', 'release')}]({r['release']})"
+                   if r['release'] != '—' else '—')
+            if rel != '—' and r.get('relq'):
+                rel += f" reQx{r['relq']}"
             lines.append(f"| [{r['repo']}](https://github.com/{r['repo']}) "
                          f"| {lvl.get(r['pkg'], '—')} "
                          f"| {EMOJI[r['state']]} {LABEL.get(r['state'], r['state'])} "
-                         f"| {pr} | {rel} | {r['checks']} | {r['note']} |")
+                         f"| {pr} | {r['checks']} | {rel} | {r['note']} |")
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
     lines += ['', ' · '.join(f'{EMOJI[s]} {LABEL.get(s, s)}: {counts[s]}'
                             for s in STATES if counts[s]), '',
