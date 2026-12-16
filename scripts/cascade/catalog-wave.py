@@ -463,6 +463,32 @@ def repo_state(pkg, repo, target_sha):
     return row
 
 
+def seed_row(anchor, pkgs):
+    """named-seed cascade → a table row for the seeder itself: the
+    merged sync PR and the release that spawned the wave. None for
+    sync waves (no anchor) and whole-catalog anchors (no seed)"""
+    name, sep, tag = anchor.rpartition('-xpv')
+    repo = pkgs.get(name) if sep and tag else None
+    if not repo:
+        return None
+    row = {'repo': repo, 'pkg': name, 'state': 'released', 'url': '',
+           'release': f'https://github.com/{repo}/releases/tag/xpv{tag}',
+           'checks': '—', 'note': 'wave seed', 'num': 0}
+    mpr = next((p for p in (ghj(['pr', 'list', '-R', repo,
+                                 '--state', 'merged', '--limit', '5',
+                                 '--json',
+                                 'number,url,headRefName,headRefOid'],
+                                token=PT) or [])
+                if p['headRefName'].startswith('xpsync-')), None)
+    if mpr:
+        row['url'], row['num'] = mpr['url'], mpr['number']
+        g = sum(1 for c in pr_checks(repo, mpr['headRefOid'])
+                if c['state'] in GREEN)
+        if g:
+            row['checks'] = f'{g} green'
+    return row
+
+
 def dep_gate(rows, deps, pins):
     """needs-dispatch → waiting when an in-graph dep hasn't reached the
     wave's done-state (merged under release_tag=false; released AND its
@@ -749,6 +775,11 @@ def main():
         row = repo_state(pkg, repo_of[pkg], target_sha)
         print(f'{row["repo"]}: {row["state"]}', flush=True)
         rows.append(row)
+    if RELEASE_TAG:
+        srow = seed_row(anchor, pkgs)
+        if srow:
+            lvl[srow['pkg']] = 'seed'
+            rows.insert(0, srow)
     pins = anchor_pins(anchor) if RELEASE_TAG else set()
     dep_gate(rows, deps, pins)
 
