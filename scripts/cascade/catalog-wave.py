@@ -835,7 +835,9 @@ def main():
     dependers = {k: sum(1 for d in deps.values() if k in d) for k in rowset}
     open_prs = sum(1 for r in rows if r['state'] in IN_FLIGHT)
     if PT and not DRY:
-        for r in sorted(rows, key=lambda r: (lvl[r['pkg']],
+        for r in sorted(rows, key=lambda r: (lvl[r['pkg']]
+                                             if isinstance(lvl[r['pkg']], int)
+                                             else -1,
                                              -dependers.get(r['pkg'], 0),
                                              r['repo'])):
             if r['state'] != 'needs-dispatch' or open_prs >= WINDOW:
