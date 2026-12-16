@@ -52,8 +52,8 @@ set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv2.6.2.5
 set(xp_flatbuffers REPO github.com/externpro/flatbuffers TAG xpv25.2.10.7
   MANIFEST_HASH SHA256=67d3683f92a8672c2f2a804d69bfa379245f21409cc0589a738663e31da4ad82
   )
-set(xp_fmt REPO github.com/externpro/fmt TAG xpv12.1.0.6
-  MANIFEST_HASH SHA256=f4d136d1386d2564adcdbb471a5963ba1f421025e02982ebe22a8fefb099862b
+set(xp_fmt REPO github.com/externpro/fmt TAG xpv12.1.0.7
+  MANIFEST_HASH SHA256=19eae33fcefade2a2ec325f2029747436dd324175398890eb1ed90c505712ba3
   )
 set(xp_geos REPO github.com/externpro/geos TAG xpv3.14.1.1
   MANIFEST_HASH SHA256=ad30687a30dd3da819f46a626caa44f46b3bac50b06b7f92d81d779d3773e9f3
@@ -181,8 +181,8 @@ set(xp_shapelib REPO github.com/externpro/shapelib TAG xpv1.2.10.4
 set(xp_spatialite-tools REPO github.com/externpro/spatialite-tools TAG xpv5.1.0.8
   MANIFEST_HASH SHA256=2354b9b433dee2ec1c388b37358dc8205ce2bb554217ff52742ad14b2f89b8b1
   )
-set(xp_spdlog REPO github.com/externpro/spdlog TAG xpv1.17.0.6
-  MANIFEST_HASH SHA256=f7aa365d324f4d35ff5e56f6f5ea4ff6e00e1f2d571a79f7e6f5f9fa32fa0333
+set(xp_spdlog REPO github.com/externpro/spdlog TAG xpv1.17.0.7
+  MANIFEST_HASH SHA256=f8c3282c98fe15ffacd7527db86a8c4324f454282a43edc72a68a01d3073fa8f
   )
 set(xp_SQLite3 REPO github.com/externpro/SQLite3 TAG xpv3.38.2.4
   MANIFEST_HASH SHA256=6a5e7fd47dc555ed17e1d27a0c77092750aec74edfa37a407c10cd21b3c5b13c
