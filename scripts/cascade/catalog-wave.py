@@ -19,9 +19,10 @@
 # done-state (synced under release_tag=false; released under
 # release_tag=true — pin on cascade/<anchor> is additionally required
 # once seed=all anchors exist).
-# deferred-macOS = only macOS checks outstanding (pending, or cancelled
-# and not re-queued this pass) — never merges until all-green and does
-# not hold a dispatch-window slot.
+# deferred-macOS = only macOS checks outstanding and none picked up by
+# a runner — never merges until all-green and does not hold a
+# dispatch-window slot. running-macOS = same but a macOS job is
+# IN_PROGRESS — counts in the window (it can finish unaided).
 # stuck = no check runs at all past MACOS_TIMEOUT_MIN — a queued
 # workflow run that never produced jobs, or nothing ever triggered.
 # needs-dispatch includes repos whose last sync run failed — a retry
@@ -68,21 +69,26 @@ LOCAL_TZ = None  # resolved once in main() from the actor's location
 GREEN = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
 FAILED = {'FAILURE', 'CANCELLED', 'ERROR', 'STARTUP_FAILURE', 'TIMED_OUT',
           'ACTION_REQUIRED', 'STALE'}
-STATES = ['blocked', 'stuck', 'dispatched', 'in-flight', 'deferred-macOS',
-          'ready', 'synced', 'released', 'needs-dispatch', 'waiting']
+STATES = ['blocked', 'stuck', 'dispatched', 'in-flight', 'running-macOS',
+          'deferred-macOS', 'ready', 'synced', 'released',
+          'needs-dispatch', 'waiting']
 EMOJI = {'synced': '✅', 'released': '🚀', 'ready': '🟢', 'in-flight': '🔵',
          'stuck': '🔴', 'blocked': '🔴', 'needs-dispatch': '⚪',
-         'dispatched': '🟣', 'waiting': '⏳', 'deferred-macOS': '🟡'}
+         'dispatched': '🟣', 'waiting': '⏳', 'deferred-macOS': '🟡',
+         'running-macOS': '🟠'}
 # open-PR states occupy a dispatch-window slot — states that can't
 # progress on their own are exempt: deferred-macOS (parked on hosted
 # macOS capacity), stuck/blocked (parked on human attention)
-IN_FLIGHT = {'dispatched', 'in-flight', 'ready'}
+IN_FLIGHT = {'dispatched', 'in-flight', 'running-macOS', 'ready'}
 # states that can still move on the next pass — parked rows (stuck,
 # blocked, waiting, needs-dispatch) don't sustain the wave's
 # self-chain: they wait for the sparse cron or a manual re-run
-LIVE = {'dispatched', 'in-flight', 'deferred-macOS', 'ready'}
-# shorter state-column labels — internal names stay canonical
-LABEL = {'deferred-macOS': 'macOS', 'needs-dispatch': 'queued'}
+LIVE = {'dispatched', 'in-flight', 'running-macOS', 'deferred-macOS',
+        'ready'}
+# shorter state-column labels — internal names stay canonical; the 🟠/🟡
+# icon carries the running/queued distinction
+LABEL = {'deferred-macOS': 'macOS', 'running-macOS': 'macOS',
+         'needs-dispatch': 'queued'}
 ACTED = 0  # merges + dispatches + closes + re-queues made this pass
 
 
@@ -185,7 +191,7 @@ def classify(repo, pr):
     if pr.get('mergeable') == 'CONFLICTING':
         return 'blocked', '—', 'CONFLICTING — needs a re-sync or manual rebase'
     checks = pr_checks(repo, pr['headRefOid'])
-    p = q = mp = mc = f = 0
+    p = q = mp = mr = mc = f = 0
     cancelled_run = None
     for c in checks:
         name, state = c['name'], c['state']
@@ -198,14 +204,16 @@ def classify(repo, pr):
                 cancelled_run = m.group(1) if m else None
         elif state in FAILED:
             f += 1
+        elif name.startswith('macos') and state == 'IN_PROGRESS':
+            mr += 1
         elif name.startswith('macos'):
             mp += 1
         else:
             q += 1
-    total = p + q + mp + mc + f
+    total = p + q + mp + mr + mc + f
     summary = f'{p} green' \
         + (f', {q} pending' if q else '') \
-        + (f', {mp + mc} macOS' if mp + mc else '') \
+        + (f', {mp + mr + mc} macOS' if mp + mr + mc else '') \
         + (f', {f} failed' if f else '') if total else 'no checks'
     age = age_min(pr.get('createdAt'))
     if not checks:
@@ -229,10 +237,12 @@ def classify(repo, pr):
         return 'blocked', summary, f'{f} check(s) failed'
     if q:
         return 'in-flight', summary, ''
-    if mp + mc:
-        # only macOS outstanding — pending or cancelled-for-capacity;
-        # deferred-macOS rows never merge until all-green and don't
-        # hold a dispatch-window slot
+    if mp + mr + mc:
+        # only macOS outstanding — running on a hosted runner, queued
+        # behind capacity, or cancelled-for-capacity; only the queued/
+        # cancelled forms park outside the dispatch window
+        if mr:
+            return 'running-macOS', summary, 'only macOS outstanding'
         if mp:
             return 'deferred-macOS', summary, 'only macOS outstanding'
         if mc and cancelled_run:
