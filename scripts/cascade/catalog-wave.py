@@ -840,8 +840,14 @@ def main():
     # re-render so the issue PATCH carries the final state
     table = render(rows, target_sha, lvl, opened)
 
-    # tracking issue: reuse the open wave issue, else create
-    if DRY:
+    # done-state is synced under release_tag=false, released under
+    # release_tag=true — a wave whose rows all reached it is complete
+    done = 'released' if RELEASE_TAG else 'synced'
+    complete = bool(rows) and all(r['state'] == done for r in rows)
+
+    # tracking issue: reuse the open wave issue, else create (unless
+    # there's nothing left to track)
+    if DRY or (complete and not url):
         return
     if not url:
         opened = NOW.isoformat()
@@ -891,6 +897,14 @@ def main():
                   f'fold for cascade/{anchor}'
                   + (f' — {err.splitlines()[0]}' if err else ''), flush=True)
 
+    # a complete wave closes its tracking issue — the final table was
+    # PATCHed above; tag waves dispatched their fold PR just now
+    if complete:
+        gh(['issue', 'comment', num, '-R', REPO, '--body',
+            f'wave complete — all {len(rows)} members {done}'], token=PT)
+        gh(['issue', 'close', num, '-R', REPO], token=PT)
+        print(f'wave complete — closed tracking issue {url}', flush=True)
+
     # wave self-chain: the workflow re-dispatches itself while the wave
     # can still move (this pass acted, or live rows remain); a parked
     # wave waits for the sparse cron or a manual re-run
@@ -899,7 +913,7 @@ def main():
         live = sum(1 for r in rows if r['state'] in LIVE)
         with open(out_path, 'a') as fh:
             fh.write(f'progress={ACTED}\nlive={live}\n'
-                     f'advance={1 if ACTED or live else 0}\n')
+                     f'advance={1 if (ACTED or live) and not complete else 0}\n')
 
 
 if __name__ == '__main__':
