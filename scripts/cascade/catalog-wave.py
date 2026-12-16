@@ -180,7 +180,10 @@ def pr_checks(repo, sha):
     """latest check run per name on the head sha — `gh pr checks` only
     sees check suites GitHub linked to the PR (pull_request/push events);
     a dispatch-triggered rebuild still covers the commit, and the wave
-    only cares that the sha has CI coverage"""
+    only cares that the sha has CI coverage. xpbuild-status is skipped:
+    it's a mirror of the run's own jobs, not independent evidence — a
+    stale failure post from a cancelled attempt would misreport as
+    'blocked' while the re-queued run is still pending"""
     crs = (ghj(['api', f'repos/{repo}/commits/{sha}/check-runs'
                 '?filter=latest&per_page=100'], token=PT) or {}) \
         .get('check_runs', [])
@@ -188,7 +191,7 @@ def pr_checks(repo, sha):
              'state': ((c['conclusion'] or '') if c['status'] == 'completed'
                        else c['status'] or 'queued').upper(),
              'link': c.get('html_url') or ''}
-            for c in crs]
+            for c in crs if c['name'] != 'xpbuild-status']
 
 
 def classify(repo, pr):
