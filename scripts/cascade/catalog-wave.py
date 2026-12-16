@@ -349,7 +349,8 @@ def repo_state(pkg, repo, target_sha):
         # the PR head's .externpro gitlink meets the same membership
         # test as a synced repo's: syncs waves require it at or past
         # the pinned baseline; tag waves require it on the anchor,
-        # ahead of main
+        # not reachable from main ('diverged' once main advances —
+        # still on the anchor, still fresh)
         gl = ghs(['api', f'repos/{repo}/contents/.externpro'
                   f'?ref={pr["headRefOid"]}', '--jq', '.sha'], token=PT)
         fresh = None  # undetermined → don't close on a transient API miss
@@ -362,7 +363,7 @@ def repo_state(pkg, repo, target_sha):
                      '--jq', '.status'], token=PT)
                 if rel and rel_main:
                     fresh = (rel in ('ahead', 'identical')
-                             and rel_main == 'ahead')
+                             and rel_main in ('ahead', 'diverged'))
             elif rel:
                 fresh = rel in ('behind', 'identical')
         if fresh is False:
@@ -412,7 +413,7 @@ def repo_state(pkg, repo, target_sha):
              '--jq', '.status'], token=PT) in ('ahead', 'identical')
         ahead_main = gitlink and ghs(
             ['api', f'repos/{REPO}/compare/main...{gitlink}',
-             '--jq', '.status'], token=PT) == 'ahead'
+             '--jq', '.status'], token=PT) in ('ahead', 'diverged')
         row['state'] = 'synced' if (on_anchor and ahead_main) else 'needs-dispatch'
     elif gitlink and gitlink != target_sha:
         # is the repo's pinned sha at-or-past the wave baseline? compare
