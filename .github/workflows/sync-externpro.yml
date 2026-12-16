@@ -561,6 +561,11 @@ jobs:
             echo >> "$BODY_FILE"
             echo "Part of the \`${{ inputs.target_ref }}\` dependency cascade — [tracking issue](https://github.com/externpro/externpro/issues?q=is%3Aissue+label%3Acascade+${CSEED})" >> "$BODY_FILE"
           fi
+          {
+            echo
+            echo "> [!NOTE]"
+            echo "> If \`xpbuild-status\` shows **failure** while this PR's build is still queued or running, that's the previous attempt's verdict — a capacity-cancelled job (usually macOS) is automatically re-queued, and the status flips when the new attempt finishes. No fix needed unless the jobs themselves failed."
+          } >> "$BODY_FILE"
           # Changes section (logical order matching commits)
           {
             echo
