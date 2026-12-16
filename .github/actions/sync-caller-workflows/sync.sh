@@ -320,6 +320,25 @@ process_template_file() {
   REPORT="${REPORT}- ✓ $template_name: Synced from template\n"
 }
 
+remove_deprecated_workflows() {
+  # NOTE: migration sweep for workflows whose jobs moved into another
+  # template — a consumer's stale copy would double-fire (xpcascade.yml
+  # would report every release to the cascade coordinator a second
+  # time, duplicating seed dispatches). once no consumer repo still
+  # carries these files, this function and its list can be deleted
+  local deprecated=(xpcascade.yml)
+  local name
+  for name in "${deprecated[@]}"; do
+    local workflow_file="$WORKFLOW_DIR/$name"
+    [ -f "$workflow_file" ] || continue
+    echo "Removing deprecated workflow $name"
+    rm "$workflow_file"
+    git add "$workflow_file"
+    WORKFLOWS_UPDATED=true
+    REPORT="${REPORT}- 🗑 $name: Removed deprecated workflow\n"
+  done
+}
+
 main() {
   ensure_template_dir
   ensure_yq
@@ -327,6 +346,7 @@ main() {
   for template_file in "$TEMPLATE_DIR"/*.yml; do
     process_template_file "$template_file"
   done
+  remove_deprecated_workflows
   finalize_report_and_outputs
 }
 
