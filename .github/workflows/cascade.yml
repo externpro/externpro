@@ -43,12 +43,17 @@ on:
         required: false
         type: string
         default: '5'
+      advance_cold_seconds:
+        description: 'self-chain cadence while all live rows are parked on macOS capacity'
+        required: false
+        type: string
+        default: '300'
       baseline:
         description: 'wave: externpro ref/sha the fleet syncs to (default: main head at first run)'
         required: false
         type: string
   repository_dispatch:
-    types: [cascade-seed]
+    types: [cascade-seed, cascade-advance]
   pull_request:
     types: [closed]
   schedule:
@@ -61,7 +66,7 @@ concurrency:
   queue: max
 jobs:
   coordinate:
-    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && inputs.seed != 'syncs' && inputs.seed != 'all' && (github.event_name == 'repository_dispatch' || (inputs.seed != '' && inputs.fold == '' && inputs.abort != true))
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && inputs.seed != 'syncs' && inputs.seed != 'all' && (github.event.action == 'cascade-seed' || (inputs.seed != '' && inputs.fold == '' && inputs.abort != true))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -476,13 +481,15 @@ jobs:
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
           MERGE_PACE_SECONDS: ${{ inputs.merge_pace_seconds }}
           BASELINE: ${{ inputs.baseline }}
+          ADVANCE_COLD_SECONDS: ${{ inputs.advance_cold_seconds }}
+          CHAINED_ADVANCE: ${{ github.event.action == 'cascade-advance' }}
         run: python3 scripts/cascade/catalog-wave.py
       -
         name: Chain the next advance while the wave is live
         if: steps.wave.outputs.advance == '1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run cascade.yml
+        run: gh api "repos/${GITHUB_REPOSITORY}/dispatches" -f event_type=cascade-advance
   fold:
     if: github.event_name == 'workflow_dispatch' && (inputs.fold != '' || inputs.abort == true)
     runs-on: ubuntu-latest
