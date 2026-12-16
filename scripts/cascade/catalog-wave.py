@@ -321,11 +321,14 @@ def release_probe(repo):
     prs = ghj(['pr', 'list', '-R', repo, '--state', 'merged', '--limit', '5',
                '--json', 'url,headRefName,mergedAt'], token=PT) or []
     pr = next((p for p in prs if p['headRefName'].startswith('xpsync-')), None)
+    # gh release list has no url field — tagName → a well-known URL
     rel = ghj(['release', 'list', '-R', repo, '--limit', '1',
-               '--json', 'url,publishedAt'], token=PT) or []
+               '--json', 'tagName,publishedAt'], token=PT) or []
     rel = rel[0] if rel else {}
+    rel_url = (f'https://github.com/{repo}/releases/tag/{rel["tagName"]}'
+               if rel.get('tagName') else '')
     if pr and rel.get('publishedAt', '') > (pr.get('mergedAt') or ''):
-        return True, rel['url'], pr['mergedAt']
+        return True, rel_url, pr['mergedAt']
     # a draft release built after the sync merge is a member held back by
     # repo settings, not a check — publish it so the release event fires
     # (the coordinator's drafts step does this for named seeds but is
@@ -339,12 +342,11 @@ def release_probe(repo):
             _, err, rc = gherr(['release', 'edit', d['tagName'], '-R', repo,
                                 '--draft=false'], token=PT)
             if rc == 0:
-                rel = (ghj(['release', 'list', '-R', repo, '--limit', '1',
-                            '--json', 'url'], token=PT) or [{}])[0]
                 print(f'{repo}: published draft release {d["tagName"]}',
                       flush=True)
-                return True, rel.get('url', ''), pr['mergedAt']
-    return False, rel.get('url', ''), (pr or {}).get('mergedAt', '')
+                return True, (f'https://github.com/{repo}/releases/tag/'
+                              f'{d["tagName"]}'), pr['mergedAt']
+    return False, rel_url, (pr or {}).get('mergedAt', '')
 
 
 def tag_build(repo, merged_at):
