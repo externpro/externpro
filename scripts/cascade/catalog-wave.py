@@ -169,6 +169,13 @@ def run_md(repo, run_id):
     return f'[run {run_id}](https://github.com/{repo}/actions/runs/{run_id})'
 
 
+def run_attempts(repo, run_id):
+    """→ attempt count for a workflow run; re-queues = attempts - 1"""
+    a = ghs(['api', f'repos/{repo}/actions/runs/{run_id}',
+             '--jq', '.run_attempt'], token=PT) if run_id else ''
+    return int(a) if str(a).isdigit() else 1
+
+
 def pr_checks(repo, sha):
     """latest check run per name on the head sha — `gh pr checks` only
     sees check suites GitHub linked to the PR (pull_request/push events);
@@ -241,10 +248,16 @@ def classify(repo, pr):
         # only macOS outstanding — running on a hosted runner, queued
         # behind capacity, or cancelled-for-capacity; only the queued/
         # cancelled forms park outside the dispatch window
+        macos_run = cancelled_run or next(
+            (m.group(1) for c in checks if c['name'].startswith('macos')
+             for m in [re.search(r'/runs/(\d+)/job/', c.get('link') or '')]
+             if m), None)
+        att = run_attempts(repo, macos_run)
+        req = f' · re-queued ×{att - 1}' if att > 1 else ''
         if mr:
-            return 'running-macOS', summary, 'only macOS outstanding'
+            return 'running-macOS', summary, 'only macOS outstanding' + req
         if mp:
-            return 'deferred-macOS', summary, 'only macOS outstanding'
+            return 'deferred-macOS', summary, 'only macOS outstanding' + req
         if mc and cancelled_run:
             if PT and not DRY:
                 _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'],
@@ -252,7 +265,8 @@ def classify(repo, pr):
                 if rc == 0:
                     ACTED += 1
                     return 'deferred-macOS', summary, \
-                        're-queued cancelled macOS ' + run_md(repo, cancelled_run)
+                        're-queued cancelled macOS ' \
+                        + run_md(repo, cancelled_run) + req
                 return 'deferred-macOS', summary, \
                     'macOS re-queue failed on ' + run_md(repo, cancelled_run)
             return 'deferred-macOS', summary, \
@@ -437,6 +451,15 @@ def repo_state(pkg, repo, target_sha):
                 row['checks'] = f'{g} green'
             row['note'] = row['note'] or (
                 'released' if row['state'] == 'released' else 'merged')
+            # how many re-queues did the merged PR's run take — the run's
+            # attempt count survives the merge (rerun --failed replays in
+            # place), so attempts - 1 ≈ macOS capacity re-queues
+            wr = (ghj(['api', f'repos/{repo}/actions/runs'
+                       f'?head_sha={mpr["headRefOid"]}&per_page=10'],
+                      token=PT) or {}).get('workflow_runs', [])
+            att = max((r.get('run_attempt') or 1 for r in wr), default=1)
+            if att > 1:
+                row['note'] += f' · macOS re-queued ×{att - 1}'
     return row
 
 
