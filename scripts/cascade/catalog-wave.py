@@ -59,6 +59,8 @@ WINDOW = int(os.environ.get('DISPATCH_WINDOW') or '10')
 PACE = int(os.environ.get('DISPATCH_PACE_SECONDS') or '20')
 MERGE_PACE = int(os.environ.get('MERGE_PACE_SECONDS') or '5')
 MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN') or '15')
+COLD_ADVANCE = int(os.environ.get('ADVANCE_COLD_SECONDS') or '300')
+CHAINED = os.environ.get('CHAINED_ADVANCE') == 'true'
 TRACKING_ISSUE = os.environ.get('TRACKING_ISSUE') or ''
 WAVE_REPOS = [r for r in re.split(r'[,\s]+', os.environ.get('WAVE_REPOS') or '') if r]
 ISSUE_TITLE = os.environ.get('ISSUE_TITLE') or ''
@@ -643,7 +645,12 @@ def render(rows, target_sha, lvl, opened=''):
                    if d.seconds >= 3600 else f'{d.seconds // 60}m')
         except ValueError:
             pass
-    lines = [f'<!-- wave-target:{target_sha} -->', '',
+    lines = [f'<!-- wave-target:{target_sha} -->',
+             f'<!-- wave-pass:{int(NOW.timestamp())} -->',
+             '<!-- wave-live:'
+             + ','.join(sorted({r['state'] for r in rows
+                                if r['state'] in LIVE})) + ' -->',
+             '',
              'A catalog wave: member repos syncing to externpro '
              f'`{target_sha[:10]}` (the wave\'s pinned baseline — externpro '
              f'`main` moving again does not churn members), {mode}. State '
@@ -707,11 +714,30 @@ def main():
     # tag-mode waves ride a cascade/<anchor> branch: the baseline is the
     # anchor tip (moving as pins accumulate), membership = gitlink on the
     # branch, and done additionally requires the dep's pin landed there
-    body = ''
+    body, _ = gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
+                  '--json', 'body', '--jq', '.body']) if url else ('', 0)
+    # cold skip — chain links only: if the last rendered pass parked
+    # every live row on macOS capacity, nothing can move until GitHub
+    # hands out a runner, so the full per-repo derivation re-runs at
+    # the cold cadence instead of every ~25s chain link (each skipped
+    # pass is this one issue read). manual/scheduled/seed runs always
+    # take the full pass; a missing marker means an older body → pass
+    if CHAINED:
+        m_pass = re.search(r'<!-- wave-pass:(\d+) -->', body)
+        m_live = re.search(r'<!-- wave-live:([-\w,]*) -->', body)
+        if m_pass and m_live \
+                and set(m_live.group(1).split(',')) == {'deferred-macOS'}:
+            due = int(m_pass.group(1)) + COLD_ADVANCE - NOW.timestamp()
+            if due > 0:
+                print('cold skip — live rows parked on macOS capacity; '
+                      f'next full pass in {due}s', flush=True)
+                out_path = os.environ.get('GITHUB_OUTPUT')
+                if out_path:
+                    with open(out_path, 'a') as fh:
+                        fh.write('progress=0\nlive=1\nadvance=1\n')
+                sys.exit(0)
     anchor = ''
     if RELEASE_TAG:
-        body, _ = gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
-                      '--json', 'body', '--jq', '.body']) if url else ('', 0)
         anchor = resolve_anchor(issue_title, body)
         if not anchor:
             sys.exit('RELEASE_TAG wave but no anchor found '
