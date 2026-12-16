@@ -234,6 +234,18 @@ def classify(repo, pr):
         wr = (ghj(['api', f'repos/{repo}/actions/runs'
                    f'?head_sha={pr["headRefOid"]}&per_page=5'], token=PT) or {}) \
             .get('workflow_runs', [])
+        if wr:
+            # a run with jobs means check runs exist — the empty list
+            # above was a transient API miss (rate limit), not a
+            # zombie; don't park as stuck on it
+            njobs = ghs(['api',
+                         f'repos/{repo}/actions/runs/{wr[0]["id"]}/jobs'
+                         '?per_page=1', '--jq', '.total_count'], token=PT)
+            if njobs and int(njobs) > 0:
+                return 'in-flight', summary, \
+                    'check-runs listing empty but ' \
+                    f'{run_md(repo, wr[0]["id"])} has {njobs} job(s)' \
+                    ' — transient API miss'
         # GitHub force-disables Actions on forks (upstream scheduled CI) —
         # the run records queued but never schedules; rest lies (enabled:
         # true) so hint at the probable cause instead of asserting it
