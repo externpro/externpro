@@ -26,7 +26,7 @@ Create a fine-grained personal access token (PAT). Repository-scoped access is r
 
 If you prefer, you can use this pre-filled template link (you will still need to choose a resource owner and repository access):
 
-https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20PRs%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write&actions=write&administration=write&organization_projects=write&target_name=externpro
+https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20PRs%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write&actions=write&issues=write&administration=write&organization_projects=write&target_name=externpro
 
 1. Go to GitHub settings:
 
@@ -50,6 +50,7 @@ https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOK
      - **Pull requests**: Read and write
      - **Workflows**: Read and write
      - **Actions**: Read and write — needed for `cascade` to `workflow_dispatch` `xpsync` on dependent repos
+     - **Issues**: Read and write — needed for `cascade`/`catalog-wave` to comment on and close tracking issues; without it closes fail silently
      - **Administration**: Read and write — needed to set branch protection on `xpro` (`xpbuild-status` required check); without it the protect step warns and skips
 
    - **Organization permissions** (only when **Resource owner** is an org):
