@@ -657,7 +657,12 @@ jobs:
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || true
           AMVAR=$(gh variable get AUTO_MERGE 2>/dev/null || echo false)
           if [ "${{ inputs.auto_merge || false }}" = "true" ] || [ "${AMVAR}" = "true" ]; then
-            gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
+            # merge under the PAT, not GITHUB_TOKEN — an actions-actor merge
+            # suppresses the pull_request event, so folded (branch delete,
+            # issue close, buildpro regen) never fires
+            MERGE_TOKEN="${{ secrets.XPRO_TOKEN || '' }}"
+            [ -n "${MERGE_TOKEN}" ] || echo "::warning::secrets.XPRO_TOKEN not set — auto-merge will run as github-actions; folded won't self-trigger (delete cascade branch + regen buildpro deps manually)"
+            GH_TOKEN="${MERGE_TOKEN:-${GH_TOKEN}}" gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
               && echo "auto-merge enabled on ${PR}" \
               || echo "::warning::could not enable auto-merge (repo may not allow it)"
           fi
