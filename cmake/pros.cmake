@@ -100,8 +100,8 @@ set(xp_libiconv REPO github.com/externpro/libiconv TAG xpv1.18.9
 set(xp_librttopo REPO github.com/externpro/librttopo TAG xpv1.1.0.6
   MANIFEST_HASH SHA256=a16f582bb86803f2441dcea7df48b36aa29dbb1e049581e87a20c86bdaca33d2
   )
-set(xp_libsodium REPO github.com/externpro/libsodium TAG xpv1.0.22.2
-  MANIFEST_HASH SHA256=7fbd4de083afda2173d5624dd166a53e578d1a592ff2ad8036b2c9bb9249316b
+set(xp_libsodium REPO github.com/externpro/libsodium TAG xpv1.0.22.3
+  MANIFEST_HASH SHA256=6e3127b72219edc9e09d37b4ad37391db1d3624b7f6dee66827ef1e58cd8f664
   )
 set(xp_libspatialite REPO github.com/externpro/libspatialite TAG xpv5.1.0.9
   MANIFEST_HASH SHA256=61030f54bb80c77a30a3f7168e7b98800581c4c388cad0b3eef4e0e572da5c2a
@@ -114,8 +114,8 @@ set(ap_Libssh2 libssh2)
 set(xp_libstrophe REPO github.com/externpro/libstrophe TAG xpv0.9.1.7
   MANIFEST_HASH SHA256=af2edbac25a74abec8364eebd947e643e1681ec715a88b89e1b3c9b04e97a4e3
   )
-set(xp_libzmq REPO github.com/externpro/libzmq TAG xpv4.3.5.2
-  MANIFEST_HASH SHA256=367305f0f130a199ba8055b82da0243f4fd49df9181772c74da275323ea82376
+set(xp_libzmq REPO github.com/externpro/libzmq TAG xpv4.3.5.3
+  MANIFEST_HASH SHA256=c82c39a1ce354854d9506a32946825bd32794c342846d1c075fd7d0af0c21d4b
   )
 set(xp_lua REPO github.com/externpro/lua TAG xpv5.2.3.4
   MANIFEST_HASH SHA256=7bbbe26832943a877b7ca3c0d5f3df67e8e4daa595fe12fcd68ffc41ac279dd9
