@@ -98,7 +98,8 @@ def gherr(args, token=None):
     env = dict(os.environ)
     if token:
         env['GH_TOKEN'] = token
-    r = subprocess.run(['gh'] + args, capture_output=True, text=True, env=env)
+    r = subprocess.run(['gh'] + args, capture_output=True, text=True,
+                       env=env, encoding='utf-8', errors='replace')
     return r.stdout.strip(), r.stderr.strip(), r.returncode
 
 
