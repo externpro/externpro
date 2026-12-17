@@ -542,14 +542,26 @@ jobs:
           fetch-depth: 0
       -
         name: Verify wavefront + extract pins
+        id: verify
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN || '' }}
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
           ANCHOR_NAME="${{ steps.foldseed.outputs.anchor_name }}"
+          # FETCH_HEAD, not origin/cascade/<seed>: an explicit-branch fetch
+          # updates only FETCH_HEAD, so the tracking ref can lag the pin
+          # (or fold) commit that just landed
           git fetch origin "cascade/${SEED}"
-          git show "origin/cascade/${SEED}:cmake/pros-cascade.cmake" > pc.txt
+          if ! git cat-file -e "FETCH_HEAD:cmake/pros-cascade.cmake" 2>/dev/null; then
+            # already folded — a duplicate dispatch (the wave fires on every
+            # all-released pass until the issue closes; or a manual re-run)
+            # sees the post-fold branch where the pins file is gone
+            echo "cascade/${SEED} already folded — nothing to do"
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git show "FETCH_HEAD:cmake/pros-cascade.cmake" > pc.txt
           if [[ "${SEED}" == catalog-* ]]; then
             # catalog anchors have no seed pkg — fold-check expects every
             # catalog node pinned, from deps.json directly
@@ -568,6 +580,7 @@ jobs:
       -
         name: Fold pros-cascade pins into pros.cmake on cascade/<seed>
         id: applyfold
+        if: steps.verify.outputs.already != 'true'
         run: |
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
