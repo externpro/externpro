@@ -219,6 +219,9 @@ jobs:
           gh issue edit "${URL}" --add-label cascade >/dev/null 2>&1 || true
           NUM=${URL##*/}
           echo "num=${NUM}" >> "$GITHUB_OUTPUT"
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${NUM}" \
+            -f status='In progress' >/dev/null \
+            || echo '::warning::issue status flip failed (statuses are preview)'
           # milestone: lowest-numbered open NN.NN milestone still taking work
           MS=$(gh api "repos/${GITHUB_REPOSITORY}/milestones?state=open" --jq \
             '[.[] | .title | select(test("^[0-9]+\\.[0-9]+$")) | {t: ., k: (. | split(".") | map(tonumber))}] | sort_by(.k) | .[0].t // empty')
@@ -446,12 +449,15 @@ jobs:
           git add cmake/pros-cascade.cmake
           git commit -m "cascade/${ANCHOR}: begin catalog wave"
           git push origin "cascade/${ANCHOR}"
-          gh issue create \
+          URL=$(gh issue create \
             --title "cascade: ${ANCHOR}" \
             --label cascade \
             --body "<!-- wave-anchor:${ANCHOR} -->
 
-          A catalog wave — every catalog repo syncs to \`cascade/${ANCHOR}\` with \`release:tag\`, merges, and releases in dep-level order. The wave driver advances on member releases and the schedule cadence (a manual \`gh workflow run cascade.yml\` re-runs discovery now); closing this issue cancels the wave."
+          A catalog wave — every catalog repo syncs to \`cascade/${ANCHOR}\` with \`release:tag\`, merges, and releases in dep-level order. The wave driver advances on member releases and the schedule cadence (a manual \`gh workflow run cascade.yml\` re-runs discovery now); closing this issue cancels the wave.")
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${URL##*/}" \
+            -f status='In progress' >/dev/null \
+            || echo '::warning::issue status flip failed (statuses are preview)'
   wave:
     needs: [drop-anchor, coordinate]
     if: >-
