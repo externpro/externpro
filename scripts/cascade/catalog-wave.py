@@ -78,6 +78,19 @@ EMOJI = {'synced': '✅', 'released': '🚀', 'ready': '🟢', 'in-flight': '�
          'stuck': '🔴', 'blocked': '🔴', 'needs-dispatch': '⚪',
          'dispatched': '🟣', 'waiting': '⏳', 'deferred-macOS': '🟡',
          'running-macOS': '🟠'}
+# in-motion states get a hosted spinner GIF instead of an emoji —
+# <img> in an issue body animates, emoji can't. 🟡 stays static for
+# deferred-macOS: parked should look parked
+SPIN = {'in-flight': 'blue', 'running-macOS': 'orange',
+        'dispatched': 'purple'}
+
+def icon(s):
+    """state → table icon: animated ring spinner for in-motion states,
+    emoji otherwise"""
+    if s in SPIN:
+        return (f'<img src="https://raw.githubusercontent.com/{REPO}/main'
+                f'/.github/assets/spin-{SPIN[s]}.gif" width="16">')
+    return EMOJI.get(s, '⚪')
 # open-PR states occupy a dispatch-window slot — states that can't
 # progress on their own are exempt: deferred-macOS (parked on hosted
 # macOS capacity), stuck/blocked (parked on human attention)
@@ -738,10 +751,10 @@ def render(rows, target_sha, lvl, opened=''):
                 rel += f" reQx{r['relq']}"
             lines.append(f"| [{r['repo']}](https://github.com/{r['repo']}) "
                          f"| {lvl.get(r['pkg'], '—')} "
-                         f"| {EMOJI[r['state']]} {LABEL.get(r['state'], r['state'])} "
+                         f"| {icon(r['state'])} {LABEL.get(r['state'], r['state'])} "
                          f"| {pr} | {r['checks']} | {rel} | {r['note']} |")
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
-    lines += ['', ' · '.join(f'{EMOJI[s]} {LABEL.get(s, s)}: {counts[s]}'
+    lines += ['', ' · '.join(f'{icon(s)} {LABEL.get(s, s)}: {counts[s]}'
                             for s in STATES if counts[s]), '',
               '_re-run: `gh workflow run cascade.yml` advances the wave '
               'now; closing the issue cancels it_']
