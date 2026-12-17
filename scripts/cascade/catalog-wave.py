@@ -1014,7 +1014,7 @@ def main():
                         min(titles, key=lambda t: tuple(map(int, t.split('.'))))],
                        capture_output=True)
     subprocess.run([sys.executable, 'scripts/cascade/project.py', num,
-                    'In Progress'], capture_output=True)
+                    'In Progress'])
     with open('/tmp/catalog-wave.md', 'w') as fh:
         fh.write(table)
     subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
@@ -1029,11 +1029,11 @@ def main():
     if RELEASE_TAG and anchor and not DRY \
             and all(r['state'] == 'released' and r['pkg'] in pins
                     for r in rows):
-        existing = ghs(['pr', 'list', '-R', REPO, '--state', 'open', '--head',
-                        f'cascade/{anchor}', '--json', 'url',
-                        '--jq', '.[0].url // empty'])
+        existing = ghs(['pr', 'list', '-R', REPO, '--state', 'all', '--head',
+                        f'cascade/{anchor}', '--limit', '1', '--json',
+                        'url,state', '--jq', '.[0].url // empty'])
         if existing:
-            print(f'fold PR already open: {existing}')
+            print(f'fold PR exists: {existing}')
         else:
             _, err, rc = gherr(['workflow', 'run', 'cascade.yml',
                                 '-f', f'fold={anchor}'])
