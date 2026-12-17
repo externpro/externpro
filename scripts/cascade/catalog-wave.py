@@ -1046,8 +1046,11 @@ def main():
     if complete:
         gh(['issue', 'comment', num, '-R', REPO, '--body',
             f'wave complete — all {len(rows)} members {done}'], token=PT)
-        gh(['issue', 'close', num, '-R', REPO], token=PT)
-        print(f'wave complete — closed tracking issue {url}', flush=True)
+        _, rc = gh(['issue', 'close', num, '-R', REPO], token=PT)
+        print('wave complete — ' +
+              (f'closed tracking issue {url}' if rc == 0 else
+               f'FAILED to close {url} (PTOKEN lacks issues scope?)'),
+              flush=True)
 
     # wave self-chain: the workflow re-dispatches itself while the wave
     # can still move (this pass acted, or live rows remain); a parked
