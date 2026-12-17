@@ -7,8 +7,8 @@ set(xp_apr REPO github.com/externpro/apr TAG xpv1.7.6.6
 set(xp_argon2 REPO github.com/externpro/argon2 TAG xpv20210625.7
   MANIFEST_HASH SHA256=05bfbf84f7590ba0c1e35145f2bb79572f7f27d3102d14c1b2928d2aa195354c
   )
-set(xp_azmq REPO github.com/externpro/azmq TAG xpv2025.11.30.2
-  MANIFEST_HASH SHA256=6be24700d35fc45b8635be1833a1ecfcce222da473d80b84f02000ff67b91e31
+set(xp_azmq REPO github.com/externpro/azmq TAG xpv2025.11.30.3
+  MANIFEST_HASH SHA256=c77d59c19638d9f15c767cf4a9d031f78f3807eb9aac666da13d73d410f74f71
   )
 set(xp_boost REPO github.com/externpro/boost TAG xpv1.92.0.3
   MANIFEST_HASH SHA256=ce88e09f2cc6827042aba6462a70e20047d9f31bb126ce1753b2a506edd9c35d
@@ -28,8 +28,8 @@ set(ap_Ceres ceres-solver)
 set(xp_clang-format REPO github.com/externpro/clang-format TAG xpv19.1.5.4
   MANIFEST_HASH SHA256=394c736ead4b881280d38dff154cb84cfe2e55fc6ac4179862c58a62833cc591
   )
-set(xp_cppzmq REPO github.com/externpro/cppzmq TAG xpv4.11.0.1
-  MANIFEST_HASH SHA256=17ac5e95826182c29e3a09026cc4ba096d9b43e0abb9c51e825ac2933a9a49e5
+set(xp_cppzmq REPO github.com/externpro/cppzmq TAG xpv4.11.0.2
+  MANIFEST_HASH SHA256=30485c896245c963ba75b1e0f3ee76922266b8fae3dca23983ce3eb7a4c3ec87
   )
 set(xp_curl REPO github.com/externpro/curl TAG xpv7.80.0.5
   MANIFEST_HASH SHA256=e7d442a954558b8208bad7f163d74272a2dc70af09bad4302a38fd5e5d9034ca
@@ -214,6 +214,6 @@ set(xp_zlib REPO github.com/externpro/zlib TAG xpv1.3.2.1
   MANIFEST_HASH SHA256=8d79b8d67c6027ad763e003fc26dc7d5b04595e354717888800a4da34fbd8a81
   )
 set(ap_ZLIB zlib)
-set(xp_zmqpp REPO github.com/externpro/zmqpp TAG xpv4.2.0-47.4
-  MANIFEST_HASH SHA256=4ade7c5217e5895a687ceeaea3685f9d27ca65b10a7bcb5ee7a120fca39e2f55
+set(xp_zmqpp REPO github.com/externpro/zmqpp TAG xpv4.2.0-47.5
+  MANIFEST_HASH SHA256=2dad9249265d6b178dbb4d94ef4aab55c325246977592e6ac48e7c8a7528b429
   )
