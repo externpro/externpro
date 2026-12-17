@@ -350,10 +350,14 @@ def release_probe(repo):
 
 
 def tag_build(repo, merged_at):
-    """→ (tag, url, attempts) for the tag build following a sync merge:
-    the newest xpBuild run on an xpv* ref that postdates the merge —
-    head_branch IS the tag name. None while the tag isn't minted or
-    the build hasn't started"""
+    """→ (tag, url, attempts, park) for the tag build following a sync
+    merge: the newest xpBuild run on an xpv* ref that postdates the
+    merge — head_branch IS the tag name. park is 'deferred-macOS' when
+    every unfinished job is queued on hosted macOS, 'running-macOS'
+    once a macOS job is picked up — the same taxonomy as sync-PR
+    checks, so a parked tag build parks the row (and the wave's cold
+    skip) identically. None while the tag isn't minted or the build
+    hasn't started"""
     runs = (ghj(['api', f'repos/{repo}/actions/workflows/xpbuild.yml'
                      '/runs?per_page=10'], token=PT) or {}) \
         .get('workflow_runs', [])
@@ -362,8 +366,19 @@ def tag_build(repo, merged_at):
                 and r['created_at'] > (merged_at or '')), None)
     if not run:
         return None
+    park = None
+    if run.get('status') != 'completed':
+        open_jobs = [j for j in (ghj(['api',
+                     f'repos/{repo}/actions/runs/{run["id"]}/jobs'
+                     '?per_page=100'], token=PT) or {}).get('jobs', [])
+                     if j.get('status') != 'completed']
+        if open_jobs and all(j.get('name', '').startswith('macos')
+                             for j in open_jobs):
+            park = ('running-macOS'
+                    if any(j.get('status') == 'in_progress'
+                           for j in open_jobs) else 'deferred-macOS')
     return (run['head_branch'], run['html_url'],
-            max((run.get('run_attempt') or 1) - 1, 0))
+            max((run.get('run_attempt') or 1) - 1, 0), park)
 
 
 def repo_state(pkg, repo, target_sha):
@@ -474,6 +489,8 @@ def repo_state(pkg, repo, target_sha):
         tb = tag_build(repo, merged_at)
         if tb:
             row['relq'] = tb[2]
+            if not done and tb[3]:
+                row['state'] = tb[3]
         if done and rel_url:
             row['release'], row['rel_label'] = rel_url, \
                 rel_url.rsplit('/', 1)[-1]
@@ -481,10 +498,14 @@ def repo_state(pkg, repo, target_sha):
             row['release'], row['rel_label'] = tb[1], f'{tb[0]} build'
         else:
             row['release'] = rel_url or '—'
-        row['note'] = row['note'] or ('' if done else 'tag/release pending')
+        row['note'] = row['note'] or (
+            '' if done
+            else 'tag build — only macOS outstanding' if tb and tb[3]
+            else 'tag/release pending')
     if not row['url'] and (row['state'] == 'synced'
                            or (RELEASE_TAG and row['state']
-                               in ('released', 'in-flight'))):
+                               in ('released', 'in-flight',
+                                   'deferred-macOS', 'running-macOS'))):
         # a repo detected synced on a later pass keeps the merged sync
         # PR's link and final check summary — same columns a row merged
         # this pass carries forward from classify()
