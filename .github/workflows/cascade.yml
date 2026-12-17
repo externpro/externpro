@@ -393,9 +393,14 @@ jobs:
           # event that does not trigger workflows, so folded would never run
           MERGE_TOKEN="${{ secrets.XPRO_TOKEN || '' }}"
           [ -n "${MERGE_TOKEN}" ] || echo "::warning::secrets.XPRO_TOKEN not set — auto-merge will run as github-actions; folded won't self-trigger (delete pin branch + regen buildpro deps manually)"
-          GH_TOKEN="${MERGE_TOKEN:-${GH_TOKEN}}" gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
-            && echo "auto-merge enabled on ${PR}" \
-            || echo "::warning::could not enable auto-merge (repo may not allow it)"
+          # arming right after create races the PR's mergeable-state
+          # computation — retry a few times, and surface the real error
+          for t in 1 2 3 4; do
+            ERR=$(GH_TOKEN="${MERGE_TOKEN:-${GH_TOKEN}}" gh pr merge "${PR}" --auto --merge 2>&1 >/dev/null) && break
+            [ "${t}" -lt 4 ] && sleep 5
+          done
+          [ -z "${ERR}" ] && echo "auto-merge enabled on ${PR}" \
+            || echo "::warning::auto-merge arming failed — merge manually: ${ERR}"
           gh issue comment "${ISSUE}" --body "seed \`${SEED}\` → pin PR ${PR}"
 
   drop-anchor:
@@ -668,9 +673,14 @@ jobs:
             # issue close, buildpro regen) never fires
             MERGE_TOKEN="${{ secrets.XPRO_TOKEN || '' }}"
             [ -n "${MERGE_TOKEN}" ] || echo "::warning::secrets.XPRO_TOKEN not set — auto-merge will run as github-actions; folded won't self-trigger (delete cascade branch + regen buildpro deps manually)"
-            GH_TOKEN="${MERGE_TOKEN:-${GH_TOKEN}}" gh pr merge "${PR}" --auto --merge >/dev/null 2>&1 \
-              && echo "auto-merge enabled on ${PR}" \
-              || echo "::warning::could not enable auto-merge (repo may not allow it)"
+            # arming right after create races the PR's mergeable-state
+            # computation — retry a few times, and surface the real error
+            for t in 1 2 3 4; do
+              ERR=$(GH_TOKEN="${MERGE_TOKEN:-${GH_TOKEN}}" gh pr merge "${PR}" --auto --merge 2>&1 >/dev/null) && break
+              [ "${t}" -lt 4 ] && sleep 5
+            done
+            [ -z "${ERR}" ] && echo "auto-merge enabled on ${PR}" \
+              || echo "::warning::auto-merge arming failed — merge manually: ${ERR}"
           fi
           if [ "${MODE}" = "abort" ]; then
             [ -z "${NUM}" ] || gh issue comment "${NUM}" --body "abort requested — fold-prefix PR opened: ${PR} — merging closes this issue (aborted) and drains queued seeds"
