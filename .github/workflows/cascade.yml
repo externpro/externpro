@@ -77,6 +77,7 @@ jobs:
       anchor: ${{ steps.anchor.outputs.anchor }}
       issue: ${{ steps.issue.outputs.num }}
       repos: ${{ steps.order.outputs.repos }}
+      external: ${{ steps.order.outputs.external }}
       queued: ${{ steps.queue.outputs.queued }}
     steps:
       - name: Resolve seed
@@ -516,6 +517,7 @@ jobs:
           ANCHOR: ${{ needs.coordinate.outputs.anchor || needs.drop-anchor.outputs.anchor }}
           TRACKING_ISSUE: ${{ needs.coordinate.outputs.issue || '' }}
           WAVE_REPOS: ${{ needs.coordinate.outputs.repos }}
+          WAVE_EXTERNAL: ${{ needs.coordinate.outputs.external }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_WINDOW: ${{ inputs.dispatch_window }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}

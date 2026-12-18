@@ -63,6 +63,12 @@ COLD_ADVANCE = int(os.environ.get('ADVANCE_COLD_SECONDS') or '300')
 CHAINED = os.environ.get('CHAINED_ADVANCE') == 'true'
 TRACKING_ISSUE = os.environ.get('TRACKING_ISSUE') or ''
 WAVE_REPOS = [r for r in re.split(r'[,\s]+', os.environ.get('WAVE_REPOS') or '') if r]
+# build-order's notification list — out-of-org dependents of wave
+# members ({"name","repo","depends_on","level"}); not wave rows
+try:
+    EXTERNALS = json.loads(os.environ.get('WAVE_EXTERNAL') or '[]')
+except json.JSONDecodeError:
+    EXTERNALS = []
 ISSUE_TITLE = os.environ.get('ISSUE_TITLE') or ''
 ANCHOR = os.environ.get('ANCHOR') or ''
 NOW = datetime.now(timezone.utc)
@@ -1169,6 +1175,37 @@ def main():
         fh.write(table)
     subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
                     '--body-file', '/tmp/catalog-wave.md'], check=True)
+
+    # external dependents (out-of-org; build-order's notification list)
+    # aren't wave rows — a marker comment is the reminder that the wave
+    # leaves them behind. find-or-create; PATCH on drift
+    if EXTERNALS:
+        cbody = ('<!-- cascade-externals -->\n'
+                 '**Outside the wave** — dependents of wave members whose '
+                 "repos sit outside the catalog's org scope. Not driven "
+                 'or tracked here; they propagate on their own machinery:\n\n'
+                 + '\n'.join(
+                     f"- [{e['name']}](https://{e['repo'].removeprefix('https://')})"
+                     f" — level {e.get('level', '?')}, waits on "
+                     + ', '.join(f'`{d}`' for d in e.get('depends_on') or [])
+                     for e in sorted(EXTERNALS,
+                                     key=lambda x: (x.get('level') or 0,
+                                                    x.get('name') or ''))))
+        prev = next((c for c in (ghj(['api', f'repos/{REPO}/issues/{num}'
+                                      '/comments?per_page=100'], token=PT) or [])
+                     if '<!-- cascade-externals -->' in (c.get('body') or '')),
+                    None)
+        if prev and prev['body'] != cbody:
+            _, rc = gh(['api', f'repos/{REPO}/issues/comments/{prev["id"]}',
+                        '-X', 'PATCH', '-f', f'body={cbody}'], token=PT)
+        elif not prev:
+            _, rc = gh(['issue', 'comment', num, '-R', REPO,
+                        '--body', cbody], token=PT)
+        else:
+            rc = 0
+        if rc != 0:
+            print('could not maintain externals comment', flush=True)
+
     summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary_path:
         with open(summary_path, 'a') as fh:
