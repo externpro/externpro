@@ -39,3 +39,6 @@ set(xp_nasm REPO github.com/externpro/nasm TAG xpv2.14.02.6
 set(xp_libiconv REPO github.com/externpro/libiconv TAG xpv1.18.10
   MANIFEST_HASH SHA256=a3733d1715f8a00af31984b1639ab25cfa1bf6d575a9a637fc3a770b6893c533
   )
+set(xp_jpegxp REPO github.com/externpro/jpegxp TAG xpv6.25.5
+  MANIFEST_HASH SHA256=85e77adc5a3ced26d6a9eb8ab67070162a3ae87cc389b5506fe25e28264fd528
+  )
