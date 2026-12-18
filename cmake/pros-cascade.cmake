@@ -126,3 +126,6 @@ set(xp_ceres-solver REPO github.com/externpro/ceres-solver TAG xpv2.2.0.6
 set(xp_hdf5 REPO github.com/externpro/hdf5 TAG xpv2.1.1.2
   MANIFEST_HASH SHA256=35e63b29587cd074e7f9e95e4fa91b2f873eb0351d7f0b48918f62c274f663e9
   )
+set(xp_openssl REPO github.com/externpro/openssl TAG xpv1.1.1l.7
+  MANIFEST_HASH SHA256=bd3d7c634dec80d1d2ebbb873e7c89be95963075a62e0bd7f126c530d8094a83
+  )
