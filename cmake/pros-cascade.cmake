@@ -72,3 +72,6 @@ set(xp_apr REPO github.com/externpro/apr TAG xpv1.7.6.7
 set(xp_libsodium REPO github.com/externpro/libsodium TAG xpv1.0.22.4
   MANIFEST_HASH SHA256=d9043f9a872d5942d81be1a6619c77f073ed5106b4ebad32ac95bc4e07aa7a4d
   )
+set(xp_wxWidgets REPO github.com/externpro/wxWidgets TAG xpv3.1.0.10
+  MANIFEST_HASH SHA256=a23619d0f7a3284c1231967b13743e9be4d66f4ef110c0de8d949773efa927c0
+  )
