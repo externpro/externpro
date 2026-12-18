@@ -803,8 +803,28 @@ def dependents(seed_pkg, edges, pkgs):
     return out
 
 
+def queued_behind():
+    """true if a run of this workflow is already queued — the group is
+    FIFO so queued == newer, and every pass fully re-derives the table,
+    so this pass would be superseded before anyone reads it"""
+    ref = os.environ.get('GITHUB_WORKFLOW_REF', '')
+    wf = ref.split('@')[0].rsplit('/', 1)[-1] or 'cascade.yml'
+    runs = ghj(['api', f'repos/{REPO}/actions/workflows/{wf}/runs'
+                    '?per_page=15']) or {}
+    return any(r.get('status') in ('queued', 'waiting', 'pending', 'requested')
+               for r in runs.get('workflow_runs', []))
+
+
 def main():
     global LOCAL_TZ, ACTED
+    # stale-chain skip: a chained advance with anything queued behind it
+    # is pure waste — the newer run re-renders the same table. exit
+    # without the advance output so no extra run is chained; the chain
+    # continues via the queued run's own pass
+    if CHAINED and queued_behind():
+        print('stale advance — a newer run is queued; skipping '
+              '(it re-derives the same table)')
+        sys.exit(0)
     LOCAL_TZ = actor_tz()
     prefixes, default_title = issue_prefixes()
     url, used_prefix, issue_title, opened = find_issue(prefixes)
