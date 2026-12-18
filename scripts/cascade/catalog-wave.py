@@ -292,9 +292,9 @@ def classify(repo, pr):
              if m), None)
         prq = max(run_attempts(repo, macos_run) - 1, 0)
         if mr:
-            return 'running-macOS', summary, 'only macOS outstanding', prq
+            return 'running-macOS', summary, '', prq
         if mp:
-            return 'deferred-macOS', summary, 'only macOS outstanding', prq
+            return 'deferred-macOS', summary, '', prq
         if mc and cancelled_run:
             if PT and not DRY:
                 _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'],
@@ -537,9 +537,7 @@ def repo_state(pkg, repo, target_sha):
         else:
             row['release'] = rel_url or '—'
         row['note'] = row['note'] or (
-            '' if done
-            else 'tag build — only macOS outstanding' if tb and tb[3]
-            else 'tag/release pending')
+            '' if done or (tb and tb[3]) else 'tag/release pending')
     if not row['url'] and (row['state'] == 'synced'
                            or (RELEASE_TAG and row['state']
                                in ('released', 'in-flight',
@@ -557,7 +555,8 @@ def repo_state(pkg, repo, target_sha):
             row['url'], row['num'] = mpr['url'], mpr['number']
             g = sum(1 for c in pr_checks(repo, mpr['headRefOid'])
                     if c['state'] in GREEN)
-            if g:
+            # backfill only — a live tag build's own tally already set
+            if g and row['checks'] in ('', '—'):
                 row['checks'] = fmt_checks(g)
             row['note'] = row['note'] or (
                 'released' if row['state'] == 'released' else 'merged')
