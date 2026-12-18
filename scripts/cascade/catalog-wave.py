@@ -1072,6 +1072,9 @@ def main():
                     '-F', 'enabled=true'], token=PT)
                 if prc == 0:
                     reen = ' — Actions re-enabled'
+                    # enablement takes a few seconds to propagate —
+                    # an immediate retry can still 422 on the stale flag
+                    time.sleep(5)
                     _, err, rc = gherr(args, token=PT)
                 elif perr:
                     reen = f' — re-enable failed: {perr.splitlines()[0]}'
