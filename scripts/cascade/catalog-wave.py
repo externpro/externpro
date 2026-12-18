@@ -1183,7 +1183,8 @@ def main():
         cbody = ('<!-- cascade-externals -->\n'
                  '**Outside the wave** — dependents of wave members whose '
                  "repos sit outside the catalog's org scope. Not driven "
-                 'or tracked here; they propagate on their own machinery:\n\n'
+                 "or tracked here — they unblock when the wave's pins fold "
+                 'to the default branch, then propagate on their own machinery:\n\n'
                  + '\n'.join(
                      f"- [{e['name']}](https://{e['repo'].removeprefix('https://')})"
                      f" — level {e.get('level', '?')}, waits on "

@@ -608,8 +608,12 @@ jobs:
             # catalog anchors have no seed pkg — fold-check expects every
             # catalog node pinned, from deps.json directly
             echo '{"levels":[]}' > bo.json
+            # the fold-PR externals checklist still needs the real order
+            cmake -P cmake/xpcascade.cmake -DFRESH=ON > bo-ext.json 2>/dev/null \
+              || echo '{}' > bo-ext.json
           else
             cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${ANCHOR_NAME}" > bo.json 2>/dev/null
+            cp bo.json bo-ext.json
           fi
           if [ "${{ steps.foldseed.outputs.mode }}" = "abort" ]; then
             # abort folds the completed prefix — keep only pins whose
@@ -619,6 +623,9 @@ jobs:
           else
             python3 scripts/cascade/fold-check.py "$ANCHOR_NAME"
           fi
+          # externals for the fold-PR checklist — after pc.txt is final,
+          # so an abort's unfinished deps land in 'still waiting'
+          python3 scripts/cascade/order-repos.py --external-md bo-ext.json pc.txt > ext-body.txt
       -
         name: Fold pros-cascade pins into pros.cmake on cascade/<seed>
         id: applyfold
@@ -688,6 +695,13 @@ jobs:
           **Merge with a merge commit, not squash** — the \`pros-cascade:\` pin commits are the wavefront's provenance and keep dependents' \`.externpro\` gitlinks reachable; squashing orphans them.
 
           Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes ${ISSUETXT}, and re-dispatches any queued seeds."
+          fi
+          # the tracking issue's externals comment closes with the wave —
+          # the fold PR is where the post-merge checklist needs to live
+          if [ -s ext-body.txt ]; then
+            BODY="${BODY}
+
+          $(cat ext-body.txt)"
           fi
           PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
           if [ -z "${PR}" ]; then
