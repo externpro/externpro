@@ -169,14 +169,17 @@ jobs:
       -
         name: Compute affected set (xpcascade build-order)
         id: order
-        # members report into an existing wave — there is no new
-        # wavefront to shape (and a catalog anchor_name isn't even a
-        # graph node), so the seed's affected set is computed only for
-        # new seeds
-        if: steps.anchor.outputs.member != 'true'
+        # catalog anchors have no seed pkg — a member report into one
+        # needs the whole-catalog order so draft-publish readiness
+        # covers every in-wave dep; named anchors resolve to a real
+        # seed node whose wavefront is what the seed dispatch shaped
         run: |
           set -euo pipefail
-          cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${{ steps.anchor.outputs.anchor_name }}" > bo.json 2>/dev/null
+          if [[ "${{ steps.anchor.outputs.anchor_name }}" == catalog-* ]]; then
+            cmake -P cmake/xpcascade.cmake -DFRESH=ON > bo.json 2>/dev/null
+          else
+            cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${{ steps.anchor.outputs.anchor_name }}" > bo.json 2>/dev/null
+          fi
           cat bo.json
           python3 scripts/cascade/order-repos.py | tee -a "$GITHUB_OUTPUT"
       -
@@ -331,7 +334,10 @@ jobs:
       -
         name: Apply pin to pros.cmake on pin/<pkg>
         id: apply
-        if: steps.order.outputs.actionable == '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
+        # member reports pin to the wave anchor, never directly to
+        # pros.cmake — the member gate also keeps a failed order step
+        # (actionable='0') from shortcutting a leaf member around the wave
+        if: steps.order.outputs.actionable == '0' && steps.anchor.outputs.member != 'true' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           NAME="${{ steps.pin.outputs.name }}"
