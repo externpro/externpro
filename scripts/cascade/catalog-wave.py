@@ -155,13 +155,17 @@ def ghs(args, token=None):
 
 
 def catalog():
-    """deps.json on main → ({pkg: owner/repo}, edges)"""
+    """deps.json on main → ({pkg: owner/repo}, edges, external pkgs)
+    — external = catalog nodes whose repo org isn't the catalog's
+    (build-order's notification list; the wave can't drive them)"""
     raw, _ = gh(['api', f'repos/{REPO}/contents/cmake/deps.json', '--jq', '.content'])
     if not raw:
         sys.exit('could not fetch deps.json')
     d = json.loads(base64.b64decode(raw))
     repos = {k: v['repo'].removeprefix('github.com/') for k, v in d['nodes'].items()}
-    return repos, d['edges']
+    org = d.get('catalog', '/').partition('/')[0]
+    ext = {k for k, v in repos.items() if v.partition('/')[0] != org}
+    return repos, d['edges'], ext
 
 
 def graph(pkgs, edges, rowset):
@@ -913,7 +917,7 @@ def main():
 
     # row set: WAVE_REPOS when the coordinator delegates its affected set,
     # else the anchor's dependents (named seeds), else the whole catalog
-    pkgs, edges = catalog()
+    pkgs, edges, externals = catalog()
     repo_of = dict(pkgs)
     if WAVE_REPOS:
         pkg_of = {v: k for k, v in pkgs.items()}
@@ -926,6 +930,11 @@ def main():
         rowset = dependents(anchor.partition('-xpv')[0], edges, pkgs)
     else:
         rowset = set(pkgs)
+    # externals (out-of-org dependents) are never wave rows — a pass
+    # whose rowset fell back to all catalog nodes would try dispatching
+    # on repos the token can't reach (and flicker the row in/out as
+    # WAVE_REPOS comes and goes)
+    rowset -= externals
     deps, lvl = graph(pkgs, edges, rowset)
 
     # wave baseline: tag waves use the anchor tip (advancing as member
