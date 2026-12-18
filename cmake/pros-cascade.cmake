@@ -69,3 +69,6 @@ set(xp_c-ares REPO github.com/externpro/c-ares TAG xpv1.18.1.5
 set(xp_apr REPO github.com/externpro/apr TAG xpv1.7.6.7
   MANIFEST_HASH SHA256=fae74132fd7116c8d1638c9ceeb8dc1cf46d8c8f297329b59864111d86a9084b
   )
+set(xp_libsodium REPO github.com/externpro/libsodium TAG xpv1.0.22.4
+  MANIFEST_HASH SHA256=d9043f9a872d5942d81be1a6619c77f073ed5106b4ebad32ac95bc4e07aa7a4d
+  )
