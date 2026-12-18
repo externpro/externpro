@@ -18,3 +18,6 @@ set(xp_clang-format REPO github.com/externpro/clang-format TAG xpv19.1.5.5
 set(xp_patch REPO github.com/externpro/patch TAG xpv2.7.6.8
   MANIFEST_HASH SHA256=7b4f9639b60101938b8f87eafc26757698aba838c74832bd83fcc357a46aa0ca
   )
+set(xp_eigen REPO github.com/externpro/eigen TAG xpv3.4.0.6
+  MANIFEST_HASH SHA256=b7c8935985b8515bff4d14314986c3ef16387d1d254b1c43f7f97c785cdfe6c7
+  )
