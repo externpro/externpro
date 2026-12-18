@@ -565,8 +565,6 @@ def repo_state(pkg, repo, target_sha):
             # backfill only — a live tag build's own tally already set
             if g and row['checks'] in ('', '—'):
                 row['checks'] = fmt_checks(g)
-            row['note'] = row['note'] or (
-                'released' if row['state'] == 'released' else 'merged')
             # how many re-queues did the merged PR's run take — the run's
             # attempt count survives the merge (rerun --failed replays in
             # place), so attempts - 1 ≈ macOS capacity re-queues
