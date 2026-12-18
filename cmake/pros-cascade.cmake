@@ -57,3 +57,6 @@ set(xp_jasper REPO github.com/externpro/jasper TAG xpv1.900.1.5
 set(xp_shapelib REPO github.com/externpro/shapelib TAG xpv1.2.10.5
   MANIFEST_HASH SHA256=46deae357c365bcbebb74adb4f12232980f9ffb7a58600183769533048f4ccdd
   )
+set(xp_fmt REPO github.com/externpro/fmt TAG xpv12.1.0.8
+  MANIFEST_HASH SHA256=61980a7c3f16455ed30dc49643b29673afbdee21814932100e1ee94e8551fc9b
+  )
