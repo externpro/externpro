@@ -981,6 +981,12 @@ def main():
     # unblocks level-1 deps lands ahead of leaf repos nothing waits on
     dependers = {k: sum(1 for d in deps.values() if k in d) for k in rowset}
     open_prs = sum(1 for r in rows if r['state'] in IN_FLIGHT)
+    # repos whose last pass recorded a dispatch failure — the issue body
+    # is the only state that survives between passes
+    prev_fails = {m.group(1) for line in (body or '').splitlines()
+                  if 'dispatch FAILED' in line
+                  for m in [re.search(r'\(https://github\.com/([^)]+)\)', line)]
+                  if m}
     if PT and not DRY:
         for r in sorted(rows, key=lambda r: (lvl[r['pkg']]
                                              if isinstance(lvl[r['pkg']], int)
@@ -990,12 +996,12 @@ def main():
             prior = r['note']
             if open_prs >= WINDOW:
                 continue
-            # dispatch-eligible: needs-dispatch, plus blocked rows parked
-            # on a dispatch failure — flagged for attention but still
-            # retried each pass so a fixed cause self-recovers
+            # dispatch-eligible: needs-dispatch, plus rows parked on a
+            # dispatch failure — flagged for attention but still retried
+            # each pass so a fixed cause self-recovers
             if r['state'] != 'needs-dispatch' \
                and not (r['state'] == 'blocked'
-                        and 'dispatch FAILED' in (prior or '')):
+                        and r['repo'] in prev_fails):
                 continue
             args = ['workflow', 'run', 'xpsync.yml', '-R', r['repo']]
             if RELEASE_TAG:
@@ -1025,10 +1031,11 @@ def main():
                 # stays needs-dispatch (retryable) — surface why
                 r['note'] = 'dispatch FAILED — ' \
                     + (err.splitlines()[0] if err else f'rc={rc}')
-                if 'dispatch FAILED' in (prior or ''):
-                    # second consecutive failure — flag for a human, but
-                    # the row stays dispatch-eligible: fixing the cause
-                    # (e.g. re-enabling Actions) self-recovers next pass
+                if r['repo'] in prev_fails:
+                    # failed last pass too — flag blocked for a human;
+                    # the row stays dispatch-eligible, so a fixed cause
+                    # (e.g. re-enabling Actions) self-recovers on a
+                    # later pass
                     r['state'] = 'blocked'
             if prior:
                 r['note'] += f' — {prior}'
