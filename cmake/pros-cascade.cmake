@@ -111,3 +111,6 @@ set(xp_glew REPO github.com/externpro/glew TAG xpv1.13.0.8
 set(xp_nlohmann_json REPO github.com/externpro/nlohmann_json TAG xpv3.12.0.5
   MANIFEST_HASH SHA256=eb5bfe7d11023f557c10b08cfdb1b3cde415be787bfc689097bf80e89ad2f542
   )
+set(xp_SQLite3 REPO github.com/externpro/SQLite3 TAG xpv3.38.2.5
+  MANIFEST_HASH SHA256=be28b756d84c0754725206992eb8884f078a8072bbe22895dfdd293c5a6dda73
+  )
