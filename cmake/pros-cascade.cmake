@@ -30,3 +30,6 @@ set(xp_nodeng REPO github.com/externpro/nodeng TAG xpv24.13.0.10
 set(xp_rapidxml REPO github.com/externpro/rapidxml TAG xpv1.13.6
   MANIFEST_HASH SHA256=7ec579635a8674b661c92d25ef5ec76ac0616601e5acfcff1d7b2e170f97ab3d
   )
+set(xp_wirehair REPO github.com/externpro/wirehair TAG xpv23.12.02.5
+  MANIFEST_HASH SHA256=94fc24933dce1337f697ee1f4f691b84572cc848d035fe0c2ec57348ad2a2184
+  )
