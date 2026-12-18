@@ -120,3 +120,6 @@ set(xp_rapidjson REPO github.com/externpro/rapidjson TAG xpv1.1.0-763.7
 set(xp_librttopo REPO github.com/externpro/librttopo TAG xpv1.1.0.7
   MANIFEST_HASH SHA256=5452e92079de08035b9d61e599774ece5b4e0db4b11a9b5ed16a4804c50104ab
   )
+set(xp_ceres-solver REPO github.com/externpro/ceres-solver TAG xpv2.2.0.6
+  MANIFEST_HASH SHA256=2abb920bdc57d8a9b4afe6168980e46e3bdcd22fcd89fe9b2de10bbab5363e89
+  )
