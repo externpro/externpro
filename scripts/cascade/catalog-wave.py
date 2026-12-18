@@ -474,20 +474,6 @@ def repo_state(pkg, repo, target_sha):
         row.update(state=state, url=pr['url'], checks=summary, note=note,
                    num=pr['number'], prq=prq)
         return row
-    run = ghj(['run', 'list', '-R', repo, '--workflow', 'xpsync.yml', '--limit', '1',
-               '--json', 'status,conclusion,url'], token=PT)
-    run = run[0] if run else {}
-    if run.get('status') in ('queued', 'in_progress'):
-        row.update(state='in-flight', note=f'[sync running]({run["url"]})')
-        return row
-    if run.get('conclusion') == 'failure':
-        # a failed sync run retries like a never-synced repo: its only
-        # retry path is another dispatch, and xpsync resumes on the
-        # repo's xpsync branch so a fix committed there is picked up;
-        # a failing sync-PR build re-triggers itself on push, so it
-        # stays blocked pending that fix — no dispatch needed
-        row.update(state='needs-dispatch', note=f'last [sync failed]({run["url"]})')
-        return row
     gitlink = ghs(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
     if RELEASE_TAG:
         # membership test, same as the coordinator's: synced means the
@@ -513,6 +499,27 @@ def repo_state(pkg, repo, target_sha):
     else:
         row['state'] = 'needs-dispatch'
         row['note'] = 'legacy .devcontainer layout' if not gitlink else ''
+    if row['state'] != 'synced':
+        # only unsynced repos care about xpsync activity — a member's
+        # scheduled/manual sync run must not shadow a synced member's
+        # released state (nor hold a dispatch-window slot)
+        run = ghj(['run', 'list', '-R', repo, '--workflow', 'xpsync.yml',
+                   '--limit', '1', '--json', 'status,conclusion,url'],
+                  token=PT)
+        run = run[0] if run else {}
+        if run.get('status') in ('queued', 'in_progress'):
+            row.update(state='in-flight',
+                       note=f'[sync running]({run["url"]})')
+            return row
+        if run.get('conclusion') == 'failure':
+            # a failed sync run retries like a never-synced repo: its
+            # only retry path is another dispatch, and xpsync resumes on
+            # the repo's xpsync branch so a fix committed there is picked
+            # up; a failing sync-PR build re-triggers itself on push, so
+            # it stays blocked pending that fix — no dispatch needed
+            row.update(state='needs-dispatch',
+                       note=f'last [sync failed]({run["url"]})')
+            return row
     if row['state'] == 'synced' and RELEASE_TAG:
         # under release_tag the wave's done-state is a published release:
         # synced means the sync PR merged — now watch the tag→build→
