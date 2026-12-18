@@ -169,6 +169,11 @@ jobs:
       -
         name: Compute affected set (xpcascade build-order)
         id: order
+        # members report into an existing wave — there is no new
+        # wavefront to shape (and a catalog anchor_name isn't even a
+        # graph node), so the seed's affected set is computed only for
+        # new seeds
+        if: steps.anchor.outputs.member != 'true'
         run: |
           set -euo pipefail
           cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${{ steps.anchor.outputs.anchor_name }}" > bo.json 2>/dev/null
@@ -258,7 +263,7 @@ jobs:
       -
         name: Apply pin to pros-cascade.cmake on cascade/<seed>
         id: applycascade
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
+        if: (steps.anchor.outputs.member == 'true' || steps.order.outputs.actionable != '0') && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -294,7 +299,7 @@ jobs:
           git push origin "cascade/${ANCHOR}"
       -
         name: Auto-publish dependent drafts
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
+        if: (steps.anchor.outputs.member == 'true' || steps.order.outputs.actionable != '0') && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN }}
         run: |
