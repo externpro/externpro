@@ -60,3 +60,6 @@ set(xp_shapelib REPO github.com/externpro/shapelib TAG xpv1.2.10.5
 set(xp_fmt REPO github.com/externpro/fmt TAG xpv12.1.0.8
   MANIFEST_HASH SHA256=61980a7c3f16455ed30dc49643b29673afbdee21814932100e1ee94e8551fc9b
   )
+set(xp_flatbuffers REPO github.com/externpro/flatbuffers TAG xpv25.2.10.8
+  MANIFEST_HASH SHA256=24cbdcd2b1bd3b15ffc798412e451ff3a365e71540f382d5e0c6e33fc2885345
+  )
