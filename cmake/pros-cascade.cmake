@@ -12,3 +12,6 @@ set(xp_nvJPEG2000 REPO github.com/externpro/nvJPEG2000 TAG xpv0.10.0.2
 set(xp_nodexp REPO github.com/externpro/nodexp TAG xpv22.19.0.7
   MANIFEST_HASH SHA256=03d54774818c0192fdcb36fc250ab9e6874d16aa9a631481803aa0a240f24393
   )
+set(xp_clang-format REPO github.com/externpro/clang-format TAG xpv19.1.5.5
+  MANIFEST_HASH SHA256=03da061584df6b581b57bb71e52ebc8fe7271efd37ad2db35fb565a7de969bb0
+  )
