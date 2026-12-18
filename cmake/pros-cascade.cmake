@@ -45,3 +45,6 @@ set(xp_jpegxp REPO github.com/externpro/jpegxp TAG xpv6.25.5
 set(xp_jxrlib REPO github.com/externpro/jxrlib TAG xpv2019.10.9.5
   MANIFEST_HASH SHA256=746cd8bc589a38f2f05a5ab1278366e6fbd0cc545e51c755edbbe38de3850dd5
   )
+set(xp_lua REPO github.com/externpro/lua TAG xpv5.2.3.5
+  MANIFEST_HASH SHA256=0c414eaedb8d70111b149488f688df379cc74a8a3616700c1ae160006d461182
+  )
