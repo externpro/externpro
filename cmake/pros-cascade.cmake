@@ -66,3 +66,6 @@ set(xp_flatbuffers REPO github.com/externpro/flatbuffers TAG xpv25.2.10.8
 set(xp_c-ares REPO github.com/externpro/c-ares TAG xpv1.18.1.5
   MANIFEST_HASH SHA256=a8eac1a938ea526e9f8ab418f185a86109d944767c8f2fb3446e0fcef836c239
   )
+set(xp_apr REPO github.com/externpro/apr TAG xpv1.7.6.7
+  MANIFEST_HASH SHA256=fae74132fd7116c8d1638c9ceeb8dc1cf46d8c8f297329b59864111d86a9084b
+  )
