@@ -1086,11 +1086,17 @@ def main():
                     f'repos/{r["repo"]}/actions/permissions',
                     '-F', 'enabled=true'], token=PT)
                 if prc == 0:
-                    reen = ' — Actions re-enabled'
                     # enablement takes a few seconds to propagate —
                     # an immediate retry can still 422 on the stale flag
                     time.sleep(5)
                     _, err, rc = gherr(args, token=PT)
+                    if rc == 0:
+                        reen = ' — Actions re-enabled'
+                    elif 'Actions has been disabled' in err:
+                        # the PUT is accepted but can't clear a fork's
+                        # Actions gate — only the repo's Actions-tab
+                        # banner can
+                        reen = ' — API re-enable no-op; enable via Actions tab'
                 elif perr:
                     reen = f' — re-enable failed: {perr.splitlines()[0]}'
             if rc == 0:
