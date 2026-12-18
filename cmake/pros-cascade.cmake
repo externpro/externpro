@@ -132,3 +132,6 @@ set(xp_openssl REPO github.com/externpro/openssl TAG xpv1.1.1l.7
 set(xp_libzmq REPO github.com/externpro/libzmq TAG xpv4.3.5.4
   MANIFEST_HASH SHA256=03135e18fa64b98013d38ead28b1c4abfd6714220134a852fea558e720851565
   )
+set(xp_protobuf REPO github.com/externpro/protobuf TAG xpv3.14.0.7
+  MANIFEST_HASH SHA256=22ea54007f0b5e141888d247ea37a7cfdef02a6a47bbfab110cb70c7a8b34277
+  )
