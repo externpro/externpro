@@ -75,3 +75,6 @@ set(xp_libsodium REPO github.com/externpro/libsodium TAG xpv1.0.22.4
 set(xp_wxWidgets REPO github.com/externpro/wxWidgets TAG xpv3.1.0.10
   MANIFEST_HASH SHA256=a23619d0f7a3284c1231967b13743e9be4d66f4ef110c0de8d949773efa927c0
   )
+set(xp_LuaBridge REPO github.com/externpro/LuaBridge TAG xpv2.10.7
+  MANIFEST_HASH SHA256=35407e0f848b8fac1a8fabb49e545a89347ad58b514ac11710b49b6730adaf82
+  )
