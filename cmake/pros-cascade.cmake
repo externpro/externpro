@@ -3,3 +3,6 @@
 set(xp_OpenGL REPO github.com/externpro/OpenGL TAG xpv1.0.2
   MANIFEST_HASH SHA256=d0afdad857c3ddbae76270a735154405bc92cbfe9e503fcd47831ffd5f8a7376
   )
+set(xp_Threads REPO github.com/externpro/Threads TAG xpv1.0.5
+  MANIFEST_HASH SHA256=7d4e15fbd5ca33c45839bf0b41c2f04fa31dc1853c524644a74ccacb4fc3da4e
+  )
