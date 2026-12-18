@@ -117,3 +117,6 @@ set(xp_SQLite3 REPO github.com/externpro/SQLite3 TAG xpv3.38.2.5
 set(xp_rapidjson REPO github.com/externpro/rapidjson TAG xpv1.1.0-763.7
   MANIFEST_HASH SHA256=8469f2a85f115be2916da44912415071d8a8803075329d3e1f583bb400a17976
   )
+set(xp_librttopo REPO github.com/externpro/librttopo TAG xpv1.1.0.7
+  MANIFEST_HASH SHA256=5452e92079de08035b9d61e599774ece5b4e0db4b11a9b5ed16a4804c50104ab
+  )
