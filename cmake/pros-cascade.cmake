@@ -27,3 +27,6 @@ set(xp_geotranz REPO github.com/externpro/geotranz TAG xpv2.4.2.5
 set(xp_nodeng REPO github.com/externpro/nodeng TAG xpv24.13.0.10
   MANIFEST_HASH SHA256=890b0801fb2cac144d0a7193d853c676150563d10c53114907ff48ef3086a1ce
   )
+set(xp_rapidxml REPO github.com/externpro/rapidxml TAG xpv1.13.6
+  MANIFEST_HASH SHA256=7ec579635a8674b661c92d25ef5ec76ac0616601e5acfcff1d7b2e170f97ab3d
+  )
