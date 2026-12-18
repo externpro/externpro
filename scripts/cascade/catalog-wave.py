@@ -381,16 +381,18 @@ def release_probe(repo):
 
 
 def tag_build(repo, merged_at):
-    """→ (tag, url, attempts, park, tally, concl) for the tag build
-    following a sync merge: the newest xpBuild run on an xpv* ref that
-    postdates the merge — head_branch IS the tag name. park is
-    'deferred-macOS' when every unfinished job is queued on hosted
+    """→ (tag, url, attempts, park, tally, concl, scar) for the tag
+    build following a sync merge: the newest xpBuild run on an xpv*
+    ref that postdates the merge — head_branch IS the tag name. park
+    is 'deferred-macOS' when every unfinished job is queued on hosted
     macOS, 'running-macOS' once a macOS job is picked up — the same
     taxonomy as sync-PR checks, so a parked tag build parks the row
     (and the wave's cold skip) identically. concl is the run's
-    conclusion (uppercase) once completed — the caller treats a FAILED
-    tag build as self-heal-then-block, since a failed run never
-    releases. None while the tag isn't minted or the build hasn't
+    conclusion (uppercase) once completed. scar marks a 'failure'
+    that's pure needs-propagation — a cancelled sibling stamped its
+    zero-step dependents failed — which re-runs heal for free; only a
+    job that ran steps and still failed spends the caller's one-shot
+    budget. None while the tag isn't minted or the build hasn't
     started"""
     runs = (ghj(['api', f'repos/{repo}/actions/workflows/xpbuild.yml'
                      '/runs?per_page=10'], token=PT) or {}) \
@@ -402,6 +404,7 @@ def tag_build(repo, merged_at):
         return None
     park = None
     tally = ''
+    scar = False
     concl = (run.get('conclusion') or '').upper()
     if run.get('status') != 'completed' or concl in FAILED:
         jobs = (ghj(['api',
@@ -409,12 +412,12 @@ def tag_build(repo, merged_at):
                      '?per_page=100'], token=PT) or {}).get('jobs', [])
         g = f = q = mq = mr = 0
         for j in jobs:
-            name, concl = j.get('name', ''), (j.get('conclusion') or '').upper()
-            if concl in GREEN:
+            name, jc = j.get('name', ''), (j.get('conclusion') or '').upper()
+            if jc in GREEN:
                 g += 1
-            elif name.startswith('macos') and concl == 'CANCELLED':
+            elif name.startswith('macos') and jc == 'CANCELLED':
                 mq += 1  # parked pending the cancel-requeue self-heal
-            elif concl in FAILED:
+            elif jc in FAILED:
                 f += 1
             elif name.startswith('macos'):
                 mq += 1 if j.get('status') != 'in_progress' else 0
@@ -428,8 +431,16 @@ def tag_build(repo, merged_at):
             park = ('running-macOS'
                     if any(j.get('status') == 'in_progress'
                            for j in open_jobs) else 'deferred-macOS')
+        # every failed job ran zero steps — nothing could have failed
+        # on its own: all are needs-propagation scars (a cancelled
+        # sibling's stamp, which outlives the cancelled leg across
+        # attempts). re-runs are the heal and stay free
+        scar = bool(f) and all(
+            not j.get('steps') for j in jobs
+            if (j.get('conclusion') or '').upper() in FAILED)
     return (run['head_branch'], run['html_url'],
-            max((run.get('run_attempt') or 1) - 1, 0), park, tally, concl)
+            max((run.get('run_attempt') or 1) - 1, 0), park, tally, concl,
+            scar)
 
 
 def repo_state(pkg, repo, target_sha):
@@ -553,19 +564,25 @@ def repo_state(pkg, repo, target_sha):
                 row['state'] = tb[3]
             if not done and tb[5] in FAILED:
                 # a completed failed tag build never releases — re-run
-                # failed jobs once (cancel-propagation scars like the
-                # macOS-needs xpbuild-status failure heal this way),
-                # then park blocked if it fails again
-                if 'tag build re-run' in PREV_NOTES.get(repo, ''):
+                # failed jobs to heal. scars (every 'failure' is a
+                # zero-step needs-propagation stamp from a cancelled
+                # sibling) re-run for free — they can recur on every
+                # attempt macOS loses to capacity; real failures get
+                # one shot, then park blocked
+                if not tb[6] \
+                        and 'tag build re-run' in PREV_NOTES.get(repo, ''):
                     row['state'] = 'blocked'
                     row['note'] = 'tag build failed again after re-run'
                 elif PT and not DRY:
                     _, rc = gh(['run', 'rerun', tb[1].rsplit('/', 1)[-1],
                                 '-R', repo, '--failed'], token=PT)
                     ACTED += rc == 0
-                    row['note'] = ('tag build re-run dispatched'
-                                   if rc == 0
-                                   else f'tag build re-run failed (rc={rc})')
+                    if rc != 0:
+                        row['note'] = f'tag build re-run failed (rc={rc})'
+                    elif not tb[6]:
+                        # the one-shot marker — parsed back from the
+                        # previous table; scars re-run unnoted
+                        row['note'] = 'tag build re-run dispatched'
                 else:
                     row['note'] = 'tag build failed — would re-run'
         if done and rel_url:
