@@ -99,3 +99,6 @@ set(xp_spdlog REPO github.com/externpro/spdlog TAG xpv1.17.0.8
 set(xp_zlib REPO github.com/externpro/zlib TAG xpv1.3.2.2
   MANIFEST_HASH SHA256=51cd3d4086d9270cfa3e718dfa38461a37212ae6b00105941113c7ab4088b68a
   )
+set(xp_libgeotiff REPO github.com/externpro/libgeotiff TAG xpv1.2.4.7
+  MANIFEST_HASH SHA256=36fba1a44f8b09457522b7b4ef4a73a2b32f54337bf2701f9d0da5ed91b95080
+  )
