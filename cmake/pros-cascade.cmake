@@ -105,3 +105,6 @@ set(xp_libgeotiff REPO github.com/externpro/libgeotiff TAG xpv1.2.4.7
 set(xp_yasm REPO github.com/externpro/yasm TAG xpv1.3.0.5
   MANIFEST_HASH SHA256=9317fa0e9507aff4b9c6945821782b94095052faacb898d1f1f7ad2c31ed5108
   )
+set(xp_glew REPO github.com/externpro/glew TAG xpv1.13.0.8
+  MANIFEST_HASH SHA256=73d3e6c0768cc043216b03cdd24fa7d64240c252a46bf61401441caaa4279a21
+  )
