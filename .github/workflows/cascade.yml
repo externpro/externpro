@@ -473,6 +473,14 @@ jobs:
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${URL##*/}" \
             -f status='In progress' >/dev/null \
             || echo '::warning::issue status flip failed (statuses are preview)'
+          # same dressing as coordinate/catalog-wave: milestone + board
+          NUM=${URL##*/}
+          MS=$(gh api "repos/${GITHUB_REPOSITORY}/milestones?state=open" --jq \
+            '[.[] | .title | select(test("^[0-9]+\\.[0-9]+$")) | {t: ., k: (. | split(".") | map(tonumber))}] | sort_by(.k) | .[0].t // empty')
+          if [ -n "${MS}" ]; then
+            gh issue edit "${NUM}" --milestone "${MS}" >/dev/null && echo "milestone: ${MS}"
+          fi
+          PTOKEN="${{ secrets.XPRO_TOKEN || '' }}" python3 scripts/cascade/project.py "${NUM}" "In Progress"
   wave:
     needs: [drop-anchor, coordinate]
     if: >-
