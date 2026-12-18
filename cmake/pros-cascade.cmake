@@ -21,3 +21,6 @@ set(xp_patch REPO github.com/externpro/patch TAG xpv2.7.6.8
 set(xp_eigen REPO github.com/externpro/eigen TAG xpv3.4.0.6
   MANIFEST_HASH SHA256=b7c8935985b8515bff4d14314986c3ef16387d1d254b1c43f7f97c785cdfe6c7
   )
+set(xp_geotranz REPO github.com/externpro/geotranz TAG xpv2.4.2.5
+  MANIFEST_HASH SHA256=a52ebe4037b6429927a0565631413e85c350ef3337b8774136ceb56f9f1dd7b2
+  )
