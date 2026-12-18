@@ -356,6 +356,24 @@ function(cjBuildOrder)
   execute_process(COMMAND ${CMAKE_COMMAND} -E echo "{\"levels\": [${_levels}], \"external\": [${_extj}], \"deps\": {${_deps}}}")
 endfunction()
 
+function(cjScratchDir _out _name)
+  # scratch space outside the working tree — local `cmake -P` runs
+  # shouldn't drop dirs the repo has to ignore; namespaced per
+  # checkout so sibling clones don't share
+  foreach(_v RUNNER_TEMP TMPDIR TEMP TMP)
+    if(DEFINED ENV{${_v}} AND IS_DIRECTORY "$ENV{${_v}}")
+      set(_root "$ENV{${_v}}")
+      break()
+    endif()
+  endforeach()
+  if(NOT DEFINED _root)
+    set(_root "${CMAKE_CURRENT_BINARY_DIR}")
+  endif()
+  string(MD5 _h "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+  file(MAKE_DIRECTORY "${_root}/xpcascade-${_h}/${_name}")
+  set(${_out} "${_root}/xpcascade-${_h}/${_name}" PARENT_SCOPE)
+endfunction()
+
 ######## MODE=pin ########
 function(cjGh _out)
   execute_process(COMMAND gh ${ARGN}
@@ -398,8 +416,7 @@ function(cjPin)
   # statement's subject digest), never from hashing downloaded bytes
   set(_picked "")
   set(_sha "")
-  set(_tmpdir "${CMAKE_CURRENT_BINARY_DIR}/.xpcascade-pin")
-  file(MAKE_DIRECTORY "${_tmpdir}")
+  cjScratchDir(_tmpdir pin)
   foreach(_tag ${_cands})
     set(_asset "${_pkgname}-${_tag}.manifest.json")
     set(_file "${_tmpdir}/${_asset}")
@@ -588,8 +605,7 @@ function(cjFreshDepsJson _out)
     set(${_v} "${_ov_${_v}}")
   endforeach()
 
-  set(_tmp "${CMAKE_CURRENT_BINARY_DIR}/.xpcascade-fresh")
-  file(MAKE_DIRECTORY "${_tmp}")
+  cjScratchDir(_tmp fresh)
   set(xpdepsJson "${_tmp}/deps.json")
   set(xpdepsDot "${_tmp}/deps.dot")
   get_cmake_property(_pros VARIABLES)

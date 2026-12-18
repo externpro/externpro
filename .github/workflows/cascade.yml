@@ -118,7 +118,6 @@ jobs:
             echo "tag=${tag}"
             echo "repo=${repo}"
           } >> "$GITHUB_OUTPUT"
-          rm -rf .xpcascade-pin
       -
         name: Resolve cascade anchor
         id: anchor
