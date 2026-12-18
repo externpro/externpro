@@ -919,8 +919,8 @@ def main():
         for r in rows:
             if r['state'] != 'ready':
                 continue
-            out, rc = gh(['pr', 'merge', str(r['num']), '-R', r['repo'],
-                          '--merge', '--delete-branch'], token=PT)
+            out, err, rc = gherr(['pr', 'merge', str(r['num']), '-R', r['repo'],
+                                  '--merge', '--delete-branch'], token=PT)
             if rc == 0:
                 r['state'] = 'synced'
                 r['note'] = 'merged'
@@ -932,7 +932,8 @@ def main():
                 subprocess.run(['python3', protect, '--apply', r['repo']],
                                env={**os.environ, 'GH_TOKEN': PT})
             else:
-                r['note'] = f'merge failed: {out or rc}'
+                r['note'] = 'merge failed: ' \
+                    + (err.splitlines()[0] if err else (out or f'rc={rc}'))
             print(f'{"merged" if rc == 0 else "merge failed"} '
                   f'{r["repo"]}#{r["num"]}', flush=True)
             if MERGE_PACE:
