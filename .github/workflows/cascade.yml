@@ -210,6 +210,16 @@ jobs:
           SEEDDISP="${ANCHOR_NAME}@${ANCHOR#"${ANCHOR_NAME}-"}"
           URL=$(gh issue list --state open --search "\"cascade: ${ANCHOR}\" in:title" --json url --jq '.[0].url // empty')
           if [ -z "${URL}" ]; then
+            # closed-issue guard: a late coordinate run (queued member
+            # events racing the wave's close) must not resurrect a
+            # completed cascade — the anchor is folded and its branch
+            # deleted; a fresh issue would spawn a phantom wave
+            CLOSED=$(gh issue list --state closed --search "\"cascade: ${ANCHOR}\" in:title" --json url --jq '.[0].url // empty')
+            if [ -n "${CLOSED}" ]; then
+              echo "cascade/${ANCHOR} already completed — ${CLOSED} is closed; not resurrecting"
+              echo "completed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             URL=$(gh issue create \
               --title "cascade: ${ANCHOR}" \
               --body "Tracking issue for the cascade seeded by \`${SEEDDISP}\` — branch \`cascade/${ANCHOR}\`.")
@@ -249,7 +259,7 @@ jobs:
       -
         name: Apply pin to pros-cascade.cmake on cascade/<seed>
         id: applycascade
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -285,7 +295,7 @@ jobs:
           git push origin "cascade/${ANCHOR}"
       -
         name: Auto-publish dependent drafts
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
+        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN }}
         run: |
