@@ -95,6 +95,15 @@ def icon(s):
 # progress on their own are exempt: deferred-macOS (parked on hosted
 # macOS capacity), stuck/blocked (parked on human attention)
 IN_FLIGHT = {'dispatched', 'in-flight', 'running-macOS', 'ready'}
+
+def fmt_checks(g=0, pend=0, mq=0, mr=0, f=0):
+    """compact build tally for the notes column: 🟢 green, ⚪ pending,
+    🟡 macOS queued/parked, 🟠 macOS on-runner, 🔴 failed —
+    zero counts omitted"""
+    return ' '.join(x for x in (
+        f'🟢{g}' if g else '', f'⚪{pend}' if pend else '',
+        f'🟡{mq}' if mq else '', f'🟠{mr}' if mr else '',
+        f'🔴{f}' if f else '') if x)
 # states that can still move on the next pass — parked rows (stuck,
 # blocked, waiting, needs-dispatch) don't sustain the wave's
 # self-chain: they wait for the sparse cron or a manual re-run
@@ -238,10 +247,7 @@ def classify(repo, pr):
         else:
             q += 1
     total = p + q + mp + mr + mc + f
-    summary = f'{p} green' \
-        + (f', {q} pending' if q else '') \
-        + (f', {mp + mr + mc} macOS' if mp + mr + mc else '') \
-        + (f', {f} failed' if f else '') if total else 'no checks'
+    summary = fmt_checks(p, q, mp + mc, mr, f) if total else ''
     age = age_min(pr.get('createdAt'))
     if not checks:
         if age < MACOS_MIN:
@@ -381,18 +387,34 @@ def tag_build(repo, merged_at):
     if not run:
         return None
     park = None
+    tally = ''
     if run.get('status') != 'completed':
-        open_jobs = [j for j in (ghj(['api',
+        jobs = (ghj(['api',
                      f'repos/{repo}/actions/runs/{run["id"]}/jobs'
                      '?per_page=100'], token=PT) or {}).get('jobs', [])
-                     if j.get('status') != 'completed']
+        g = f = q = mq = mr = 0
+        for j in jobs:
+            name, concl = j.get('name', ''), (j.get('conclusion') or '').upper()
+            if concl in GREEN:
+                g += 1
+            elif name.startswith('macos') and concl == 'CANCELLED':
+                mq += 1  # parked pending the cancel-requeue self-heal
+            elif concl in FAILED:
+                f += 1
+            elif name.startswith('macos'):
+                mq += 1 if j.get('status') != 'in_progress' else 0
+                mr += 1 if j.get('status') == 'in_progress' else 0
+            else:
+                q += 1
+        tally = fmt_checks(g, q, mq, mr, f)
+        open_jobs = [j for j in jobs if j.get('status') != 'completed']
         if open_jobs and all(j.get('name', '').startswith('macos')
                              for j in open_jobs):
             park = ('running-macOS'
                     if any(j.get('status') == 'in_progress'
                            for j in open_jobs) else 'deferred-macOS')
     return (run['head_branch'], run['html_url'],
-            max((run.get('run_attempt') or 1) - 1, 0), park)
+            max((run.get('run_attempt') or 1) - 1, 0), park, tally)
 
 
 def repo_state(pkg, repo, target_sha):
@@ -503,6 +525,8 @@ def repo_state(pkg, repo, target_sha):
         tb = tag_build(repo, merged_at)
         if tb:
             row['relq'] = tb[2]
+            if tb[4]:
+                row['checks'] = tb[4]
             if not done and tb[3]:
                 row['state'] = tb[3]
         if done and rel_url:
@@ -534,7 +558,7 @@ def repo_state(pkg, repo, target_sha):
             g = sum(1 for c in pr_checks(repo, mpr['headRefOid'])
                     if c['state'] in GREEN)
             if g:
-                row['checks'] = f'{g} green'
+                row['checks'] = fmt_checks(g)
             row['note'] = row['note'] or (
                 'released' if row['state'] == 'released' else 'merged')
             # how many re-queues did the merged PR's run take — the run's
@@ -571,7 +595,7 @@ def seed_row(anchor, pkgs):
         g = sum(1 for c in pr_checks(repo, mpr['headRefOid'])
                 if c['state'] in GREEN)
         if g:
-            row['checks'] = f'{g} green'
+            row['checks'] = fmt_checks(g)
         wr = (ghj(['api', f'repos/{repo}/actions/runs'
                    f'?head_sha={mpr["headRefOid"]}&per_page=10'],
                   token=PT) or {}).get('workflow_runs', [])
@@ -736,8 +760,8 @@ def render(rows, target_sha, lvl, opened=''):
              + (f' · {NOW.astimezone(LOCAL_TZ):%H:%M %Z}'
                 if LOCAL_TZ else '') + '_',
              (f'_wave open {age}_' if age else ''), '',
-             '| repo | level | state | sync PR | checks | release | notes |',
-             '|---|---|---|---|---|---|---|']
+             '| repo | level | state | sync PR | release | notes |',
+             '|---|---|---|---|---|---|']
     for s in STATES:
         for r in rows:
             if r['state'] != s:
@@ -749,10 +773,13 @@ def render(rows, target_sha, lvl, opened=''):
                    if r['release'] != '—' else '—')
             if rel != '—' and r.get('relq'):
                 rel += f" reQx{r['relq']}"
+            notes = (r['checks']
+                     + (f' · {r["note"]}' if r['note'] else '')
+                     if r['checks'] not in ('', '—')
+                     else r['note'])
             lines.append(f"| [{r['repo']}](https://github.com/{r['repo']}) "
-                         f"| {lvl.get(r['pkg'], '—')} "
-                         f"| {icon(r['state'])} {LABEL.get(r['state'], r['state'])} "
-                         f"| {pr} | {r['checks']} | {rel} | {r['note']} |")
+                         f"| {lvl.get(r['pkg'], '—')} | {icon(r['state'])} "
+                         f"| {pr} | {rel} | {notes} |")
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
     lines += ['', ' · '.join(f'{icon(s)} {LABEL.get(s, s)}: {counts[s]}'
                             for s in STATES if counts[s]), '',
