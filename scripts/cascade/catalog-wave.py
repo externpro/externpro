@@ -114,6 +114,7 @@ LIVE = {'dispatched', 'in-flight', 'running-macOS', 'deferred-macOS',
 LABEL = {'deferred-macOS': 'macOS', 'running-macOS': 'macOS',
          'needs-dispatch': 'queued'}
 ACTED = 0  # merges + dispatches + closes + re-queues made this pass
+PREV_NOTES = {}  # repo → last pass's table row, parsed from the issue body
 
 
 def gherr(args, token=None):
@@ -370,14 +371,17 @@ def release_probe(repo):
 
 
 def tag_build(repo, merged_at):
-    """→ (tag, url, attempts, park) for the tag build following a sync
-    merge: the newest xpBuild run on an xpv* ref that postdates the
-    merge — head_branch IS the tag name. park is 'deferred-macOS' when
-    every unfinished job is queued on hosted macOS, 'running-macOS'
-    once a macOS job is picked up — the same taxonomy as sync-PR
-    checks, so a parked tag build parks the row (and the wave's cold
-    skip) identically. None while the tag isn't minted or the build
-    hasn't started"""
+    """→ (tag, url, attempts, park, tally, concl) for the tag build
+    following a sync merge: the newest xpBuild run on an xpv* ref that
+    postdates the merge — head_branch IS the tag name. park is
+    'deferred-macOS' when every unfinished job is queued on hosted
+    macOS, 'running-macOS' once a macOS job is picked up — the same
+    taxonomy as sync-PR checks, so a parked tag build parks the row
+    (and the wave's cold skip) identically. concl is the run's
+    conclusion (uppercase) once completed — the caller treats a FAILED
+    tag build as self-heal-then-block, since a failed run never
+    releases. None while the tag isn't minted or the build hasn't
+    started"""
     runs = (ghj(['api', f'repos/{repo}/actions/workflows/xpbuild.yml'
                      '/runs?per_page=10'], token=PT) or {}) \
         .get('workflow_runs', [])
@@ -388,7 +392,8 @@ def tag_build(repo, merged_at):
         return None
     park = None
     tally = ''
-    if run.get('status') != 'completed':
+    concl = (run.get('conclusion') or '').upper()
+    if run.get('status') != 'completed' or concl in FAILED:
         jobs = (ghj(['api',
                      f'repos/{repo}/actions/runs/{run["id"]}/jobs'
                      '?per_page=100'], token=PT) or {}).get('jobs', [])
@@ -414,7 +419,7 @@ def tag_build(repo, merged_at):
                     if any(j.get('status') == 'in_progress'
                            for j in open_jobs) else 'deferred-macOS')
     return (run['head_branch'], run['html_url'],
-            max((run.get('run_attempt') or 1) - 1, 0), park, tally)
+            max((run.get('run_attempt') or 1) - 1, 0), park, tally, concl)
 
 
 def repo_state(pkg, repo, target_sha):
@@ -536,6 +541,23 @@ def repo_state(pkg, repo, target_sha):
                 row['checks'] = tb[4]
             if not done and tb[3]:
                 row['state'] = tb[3]
+            if not done and tb[5] in FAILED:
+                # a completed failed tag build never releases — re-run
+                # failed jobs once (cancel-propagation scars like the
+                # macOS-needs xpbuild-status failure heal this way),
+                # then park blocked if it fails again
+                if 'tag build re-run' in PREV_NOTES.get(repo, ''):
+                    row['state'] = 'blocked'
+                    row['note'] = 'tag build failed again after re-run'
+                elif PT and not DRY:
+                    _, rc = gh(['run', 'rerun', tb[1].rsplit('/', 1)[-1],
+                                '-R', repo, '--failed'], token=PT)
+                    ACTED += rc == 0
+                    row['note'] = ('tag build re-run dispatched'
+                                   if rc == 0
+                                   else f'tag build re-run failed (rc={rc})')
+                else:
+                    row['note'] = 'tag build failed — would re-run'
         if done and rel_url:
             row['release'], row['rel_label'] = rel_url, \
                 rel_url.rsplit('/', 1)[-1]
@@ -848,6 +870,14 @@ def main():
     # branch, and done additionally requires the dep's pin landed there
     body, _ = gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
                   '--json', 'body', '--jq', '.body']) if url else ('', 0)
+    # the issue body is the only state that survives between passes —
+    # row notes flag repeats for escalation (dispatch failures, tag
+    # build re-runs)
+    PREV_NOTES.clear()
+    for _line in (body or '').splitlines():
+        _m = re.search(r'\(https://github\.com/([^)]+)\)', _line)
+        if _m:
+            PREV_NOTES[_m.group(1)] = _line
     # cold skip — chain links only: if the last rendered pass parked
     # every live row on macOS capacity, nothing can move until GitHub
     # hands out a runner, so the full per-repo derivation re-runs at
@@ -1005,12 +1035,9 @@ def main():
     # unblocks level-1 deps lands ahead of leaf repos nothing waits on
     dependers = {k: sum(1 for d in deps.values() if k in d) for k in rowset}
     open_prs = sum(1 for r in rows if r['state'] in IN_FLIGHT)
-    # repos whose last pass recorded a dispatch failure — the issue body
-    # is the only state that survives between passes
-    prev_fails = {m.group(1) for line in (body or '').splitlines()
-                  if 'dispatch FAILED' in line
-                  for m in [re.search(r'\(https://github\.com/([^)]+)\)', line)]
-                  if m}
+    # repos whose last pass recorded a dispatch failure
+    prev_fails = {r for r, n in PREV_NOTES.items()
+                  if 'dispatch FAILED' in n}
     if PT and not DRY:
         for r in sorted(rows, key=lambda r: (lvl[r['pkg']]
                                              if isinstance(lvl[r['pkg']], int)
