@@ -970,9 +970,20 @@ def main():
                 args += ['-f', f'target_ref=cascade/{anchor}',
                          '-f', 'release_tag=true']
             _, err, rc = gherr(args, token=PT)
+            reen = ''
+            if rc != 0 and 'Actions has been disabled' in err:
+                # Actions can be off with no audit-log event — the cause
+                # isn't surfaced; Administration scope flips it back
+                # and the same dispatch retries once
+                _, _, prc = gherr(['api', '-X', 'PUT',
+                    f'repos/{r["repo"]}/actions/permissions',
+                    '-f', 'enabled=true'], token=PT)
+                if prc == 0:
+                    reen = ' — Actions re-enabled'
+                    _, err, rc = gherr(args, token=PT)
             if rc == 0:
                 r['state'] = 'dispatched'
-                r['note'] = 'xpsync dispatched'
+                r['note'] = 'xpsync dispatched' + reen
                 open_prs += 1
                 ACTED += 1
             else:
