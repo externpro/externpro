@@ -93,3 +93,6 @@ set(xp_geos REPO github.com/externpro/geos TAG xpv3.14.1.2
 set(xp_node-addon-api REPO github.com/externpro/node-addon-api TAG xpv8.5.0.7
   MANIFEST_HASH SHA256=9f4b802a814247b1f973f6563c0af4a41d4667e08bec40d4800099ec794f6143
   )
+set(xp_spdlog REPO github.com/externpro/spdlog TAG xpv1.17.0.8
+  MANIFEST_HASH SHA256=e5ab0f252192f23a3a644b4638f6a5bd601f86c4e0b82d39946c36f7fed92a04
+  )
