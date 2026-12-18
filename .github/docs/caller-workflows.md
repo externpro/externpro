@@ -10,13 +10,16 @@ Copy these templates into the project repo:
 
 - [`xpsync.yml`](../wf-templates/xpsync.yml)
 - [`xpbuild.yml`](../wf-templates/xpbuild.yml)
+- [`xpbuildstatus.yml`](../wf-templates/xpbuildstatus.yml)
 - [`xptag.yml`](../wf-templates/xptag.yml)
 - [`xprelease.yml`](../wf-templates/xprelease.yml)
 
 ## `xpSync` (`xpsync.yml`)
 
-- **Trigger**
+- **Triggers (default template)**
   - manual `workflow_dispatch`
+  - push to the `xpsync` branch
+  - nightly `schedule` — runs the repo's optional `.github/xpsync-hook.sh` and proceeds to a full sync only when the hook reports work; push and dispatch always sync
 - **Calls**
   - [`sync-externpro.yml`](../workflows/sync-externpro.yml)
 - **Purpose**
@@ -65,12 +68,14 @@ For the repo wiring and CMake integration checklist, see [How-to: adopt externpr
   - `.github/release-tag.json` (release intent)
   - `.gitignore` externpro entries
 - Configures/snapshots dependency artifacts.
-- Pushes a branch and opens a PR (labels include `xpsync`, `dependencies`), closing superseded `xpsync-*` PRs.
+- Pushes a branch and opens a pull request (PR) (labels include `xpsync`, `dependencies`), closing superseded `xpsync-*` PRs.
 
 ### Inputs
 
 - `target_ref` (default: `main`)
   - update externpro to a branch/tag/commit
+- `release_tag` (default: `false`)
+  - apply the `release:tag` label to the sync PR — on merge this chains tag -> build -> release (see [the `release_tag` contract](cascade.md#the-release_tag-contract))
 - `preserve_existing_branches` (default: `false`)
   - preserve branch filters in existing caller workflows rather than taking them from templates
 
@@ -87,12 +92,21 @@ For the repo wiring and CMake integration checklist, see [How-to: adopt externpr
 - **Purpose**
   - run the standard build matrix and produce artifacts for release/tag builds
 
+## `xpBuildStatus` (`xpbuildstatus.yml`)
+
+- **Trigger**
+  - `workflow_run` after `xpBuild` completes
+- **Behavior**
+  - `report`: posts one stable `xpbuild-status` check-run on the run's head sha — green iff every job succeeded or was skipped. Branch protection can require it fleet-wide regardless of per-repo platform subsets.
+  - `retry`: re-queues the run (`gh run rerun --failed`) when its only non-green jobs are macOS jobs cancelled by hosted-runner capacity. Skips user cancels, runs with real failures, and runs older than `MAX_AGE_H`.
+
 ## `xpTag` (`xptag.yml`)
 
-- **Trigger (default template)**
+- **Triggers (default template)**
   - pull request `closed`
+  - `workflow_run` after `xpBuild` completes — retries the same decision for a PR merged before its checks finished
 - **Condition**
-  - PR merged into `xpro` and PR has label `release:tag`
+  - PR merged into `xpro`, labeled `release:tag`, and head checks complete and green (otherwise it comments `release:tag skipped` on the PR and no tag is created)
 - **Calls**
   - [`tag-release.yml`](../workflows/tag-release.yml)
 - **Purpose**
@@ -102,10 +116,12 @@ For the repo wiring and CMake integration checklist, see [How-to: adopt externpr
 
 - **Triggers (default template)**
   - `workflow_run` after `xpBuild` completes
+  - `release` `published`
   - manual `workflow_dispatch` with a `workflow_run_url`
 - **Behavior**
-  - automatically dispatches a release run when a successful `xpBuild` completes for an `xpv*` tag
+  - `dispatch-at-tag`: automatically dispatches a release run when a successful `xpBuild` completes for an `xpv*` tag
+  - `cascade-seed`: reports every published release to the externpro cascade coordinator (no-op when `secrets.XPRO_TOKEN` is unset)
 - **Calls**
   - [`release-from-build.yml`](../workflows/release-from-build.yml)
 - **Purpose**
-  - create a draft GitHub Release from a build run's artifacts (and attach provenance)
+  - create a GitHub Release from a build run's artifacts (and attach provenance); report releases to the [cascade coordinator](cascade.md)

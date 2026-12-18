@@ -39,8 +39,8 @@ This is the typical flow for adopting externpro workflows in a project repo:
    - **Via Actions tab**: https://github.com/OWNER/REPO/actions/workflows/xpsync.yml
    - **Via CLI**: `gh workflow run xpsync.yml --ref xpro --repo OWNER/REPO`
 
-   This opens a PR that standardizes presets, workflows, and repo wiring.
-6. Merge the PR. Builds run via `xpBuild`. If you add the `release:tag` label, merging also drives tag -> tagged build -> draft release.
+   This opens a pull request (PR) that standardizes presets, workflows, and repo wiring.
+6. Merge the PR. Builds run via `xpBuild`. If you add the `release:tag` label, merging also drives tag -> tagged build -> release.
 
 See:
 - [Bootstrap guide](bootstrap.md)
@@ -55,6 +55,8 @@ See:
   - Used by caller workflow templates as `secrets.XPRO_TOKEN`, passed through to reusable workflows as `automation_token`.
   - Required for `xpsync` when workflow changes are needed.
   - Recommended for `xptag` when tag pushes must trigger downstream workflows.
+  - Optional for `xprelease`: its `cascade-seed` job reports each published release to the cascade coordinator (skipped when unset).
+  - Required on the coordinator repo for cascades: tracking-issue create/edit/close with labels/milestones/status, org-project board updates, and merges made under the personal access token (PAT) — `github.token` merges emit no events, so downstream workflows would never fire.
   - Setup details: see [Secrets and tokens](secrets-and-tokens.md).
 - `GHCR_TOKEN`
   - Classic PAT with `read:packages` and `write:packages` scopes.
@@ -65,11 +67,13 @@ See:
 ## Documentation index
 
 - [Caller workflows](caller-workflows.md)
-  - `xpsync`, `xpbuild`, `xptag`, `xprelease` (what triggers them and what they call)
+  - `xpsync`, `xpbuild`, `xpbuildstatus`, `xptag`, `xprelease` (what triggers them and what they call)
 - [Reusable workflows](reusable-workflows.md)
-  - `sync-externpro`, `build-*`, `tag-release`, `release-from-build`
+  - `sync-externpro`, `build-*`, `tag-release`, `release-from-build`, plus coordinator-side `cascade`, `tokencheck`
 - [Release flow](release-flow.md)
-  - PR merge + `release:tag` -> tag -> tagged build -> draft GitHub Release
+  - PR merge + `release:tag` -> tag -> tagged build -> GitHub Release
+- [Waves and cascades](cascade.md)
+  - what a cascade buys a consuming project — propagating a release through the dependency graph as one coordinated pass — plus the mechanics: seeds, tracking-issue lifecycle, `cascade/<anchor>` branches, the `release:tag` contract, self-healing
 - [Build customization](build-customizations.md)
   - Linux arch/toolchain matrix, Windows toolchain matrix, and common knobs
 - [Supply chain](supply-chain.md)

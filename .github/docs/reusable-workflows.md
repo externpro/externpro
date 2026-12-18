@@ -51,7 +51,7 @@ Builds the project on GitHub-hosted Windows runners (matrix of Visual Studio too
 
 ### `sync-externpro.yml`
 
-Handles both initial externpro setup and ongoing updates, opens a PR with the changes.
+Handles both initial externpro setup and ongoing updates, opens a pull request (PR) with the changes.
 
 - Detects and applies patches from `patches/*.patch` (advanced feature for custom modifications).
   > **Note**: This feature is primarily used for specialized cases like the externpro/tutorial repository. Most repositories will not need patch files.
@@ -74,12 +74,12 @@ Creates and pushes a tag after a PR merge when release intent is present.
 
 ### `release-from-build.yml`
 
-Creates a draft GitHub Release from build workflow artifacts.
+Creates a GitHub Release from build workflow artifacts.
 
 - Downloads artifacts from a referenced workflow run (`workflow_run_url`).
 - Computes SHA256 checksums.
 - Generates SLSA provenance attestations (GitHub Attestations) for artifacts.
-- Creates a draft GitHub Release for the detected tag and uploads assets.
+- Creates the GitHub Release for the detected tag and uploads assets.
 
 Caller must grant permissions:
 
@@ -89,3 +89,15 @@ permissions:
   id-token: write
   attestations: write
 ```
+
+## Coordinator workflows
+
+These run only on `externpro/externpro` itself — not reusable, not vendored to member repos.
+
+### `cascade.yml`
+
+The catalog-wave coordinator: resolves seeds, creates the `cascade/<anchor>` branch and tracking issue, dispatches member syncs, folds the wave back to the default branch. See [Waves and cascades](cascade.md).
+
+### `tokencheck.yml`
+
+Scheduled (daily) and manual probe of `XPRO_TOKEN`'s scopes via [`scripts/tokencheck.py`](../../scripts/tokencheck.py): classic personal access tokens (PATs) are verified against the `x-oauth-scopes` header; fine-grained PATs get read probes plus side-effect-free Issues/Projects write probes. Files one standing "XPRO_TOKEN needs attention" issue when scopes drift, closing it on recovery.

@@ -14,7 +14,7 @@ When using the standard caller workflows (`xpbuild`, `xprelease`) and reusable w
 
 ## Where to find attestations
 
-`release-from-build.yml` runs `actions/attest-build-provenance@v2` and attaches attestations to the workflow run.
+`release-from-build.yml` generates build-provenance attestations and attaches them to the workflow run.
 
 To locate them:
 

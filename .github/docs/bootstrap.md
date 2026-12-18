@@ -52,36 +52,6 @@ The bootstrap script performs the following automated actions:
 1. **XPRO_TOKEN detection** - Checks if XPRO_TOKEN is configured and provides setup assistance
 1. **CMake validation** - Verifies cmake installation and tests preset functionality
 
-## Features
-
-### Git & Repository Management
-- **Branch management** - Automatic `xpro` branch creation and management
-- **Two-commit strategy** - Separates submodule commit from bootstrap setup
-- **Smart remote selection** - Prefers git protocol remotes over https for the same repository
-- **Upstream tracking** - Automatically sets up branch tracking after push
-- **Automatic push** - Pushes changes to remote with verification
-
-### File Handling
-- **File comparison** - Only prompts for confirmation when files actually differ
-- **File conflict handling** - Smart detection and confirmation for tracked vs untracked files
-- **Overwrite strategy** - Always copies files, with commit confirmation for tracked files
-- **Workflow copying** - Only copies workflow templates if they don't already exist
-- **Symbolic links** - Creates Docker Compose and `CMakePresets.json` symlinks
-
-### User Experience
-- **Error handling** - Comprehensive error checking and user-friendly messages
-- **Colored output** - Easy-to-read status messages
-- **Cross-platform** - Single bash script works everywhere
-- **Validation** - Verifies setup and provides detailed next steps
-
-### Automation & Integration
-- **XPRO_TOKEN automation** - Detects token configuration and provides pre-filled setup URLs
-- **Organization vs user repos** - Different handling for organization vs user repository secrets
-- **Browser integration** - Opens setup URLs automatically on supported platforms
-- **Default branch automation** - Attempts to set `xpro` as default branch via GitHub API (requires gh CLI and admin permissions)
-- **Direct links** - Provides clickable URLs for PAT creation, repository settings, and workflow execution
-- **CMake validation** - Verifies cmake installation and preset functionality
-
 ## Running the Script
 
 **Note**: The bootstrap script is safe to run multiple times. You can re-run it to verify setup completion, check XPRO_TOKEN configuration, or troubleshoot issues. The script will detect existing files and configurations and only take actions that are needed.
@@ -95,7 +65,6 @@ The bootstrap script performs the following automated actions:
 The script is untested on Windows but attempts to run in any bash environment:
 - **Git Bash** (included with Git for Windows)
 - **WSL** (Windows Subsystem for Linux)
-- **GitHub CLI** (gh) bash environment
 
 ```bash
 ./.externpro/scripts/bootstrap.sh

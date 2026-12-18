@@ -24,9 +24,9 @@ Relevant docs:
 ## CI/release flow (producing packages)
 
 ```text
-PR -> xpBuild
+pull request (PR) -> xpBuild
 merge + label release:tag -> xpTag -> tag push -> xpBuild (tag)
-xpRelease (on successful tag build) -> draft GitHub Release + assets + attestations
+xpRelease (on successful tag build) -> GitHub Release + assets + attestations
 ```
 
 Relevant docs:

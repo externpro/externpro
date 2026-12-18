@@ -11,6 +11,7 @@ In general, you should provide `XPRO_TOKEN` if the automation needs to:
 - push commits that modify `.github/workflows/*` in the caller repository
 - create/edit/close pull requests and apply labels via the GitHub CLI (`gh`)
 - push tags in ways that may need to trigger downstream workflows
+- participate in release cascades: `xprelease`'s `cascade-seed` job reports published releases to the coordinator, and the coordinator uses the token for tracking issues (labels, milestones, issue status), org-project board updates, and merges made under the personal access token (PAT) — `github.token` merges emit no events, so downstream workflows would never fire
 
 ### Required vs optional (quick matrix)
 
@@ -18,6 +19,7 @@ In general, you should provide `XPRO_TOKEN` if the automation needs to:
 | --- | --- | --- |
 | `xpsync` | Yes | Required when the sync includes changes under `.github/workflows/*` or when pushing commits to `externpro/externpro` is enabled; otherwise the workflow may fall back to `github.token` |
 | `xptag` | Yes | Recommended if you rely on tags to trigger downstream workflows; `github.token` tag pushes may not trigger other workflows |
+| `xprelease` | `cascade-seed` job | Optional — the job no-ops when `XPRO_TOKEN` is unset; required for the release to be reported to the cascade coordinator |
 | `xpbuild` | No | Uses `github.token` for GHCR operations; may use `GHCR_TOKEN` for retry on permission errors |
 
 ## Creating a fine-grained PAT
@@ -26,7 +28,7 @@ Create a fine-grained personal access token (PAT). Repository-scoped access is r
 
 If you prefer, you can use this pre-filled template link (you will still need to choose a resource owner and repository access):
 
-https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20PRs%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write&actions=write&issues=write&administration=write&organization_projects=write&target_name=externpro
+https://github.com/settings/personal-access-tokens/new?name=EXTERNPRO_GITHUB_TOKEN&description=Used%20by%20externpro%20GitHub%20Actions%20for%20automation%20when%20pushing%20commits%2Ftags%20or%20creating%2Fupdating%20pull%20requests%20(may%20include%20workflow%20file%20updates).&contents=write&pull_requests=write&workflows=write&actions=write&issues=write&administration=write&organization_projects=write&target_name=externpro
 
 1. Go to GitHub settings:
 
@@ -113,6 +115,16 @@ If you manage many repositories, you can add `XPRO_TOKEN` once at the organizati
 4. Save and confirm it shows up in the list.
 
    ![Org secrets populated](assets/org_03_secrets-populated.png)
+
+## Verifying `XPRO_TOKEN`
+
+`externpro/externpro` runs [`tokencheck.yml`](../workflows/tokencheck.yml) — [`scripts/tokencheck.py`](../../scripts/tokencheck.py) — daily and on demand to prove the token can actually do what the workflows need: classic PATs are verified against the `x-oauth-scopes` response header; fine-grained PATs get read probes plus side-effect-free Issues/Projects write probes. When scopes drift it files one standing "XPRO_TOKEN needs attention" issue on the coordinator repo — and closes that issue itself once the probes pass again.
+
+When adding or rotating the token, you can run it manually instead of waiting for the schedule:
+
+```sh
+gh workflow run tokencheck.yml -R externpro/externpro
+```
 
 ## GHCR authentication and retry mechanism
 
@@ -204,7 +216,7 @@ or export `GHCR_TOKEN` in the environment, or refresh the `gh` CLI token with `g
 ### XPRO_TOKEN issues
 - If you see errors mentioning `automation_token` or inability to push updates under `.github/workflows/*`, confirm the PAT has **Workflows: Read and write**.
 - If git pushes or file updates fail, confirm the PAT has repository access and **Contents: Read and write**.
-- If PR operations fail (create/edit/close PRs, add labels), confirm the PAT has **Pull requests: Read and write**.
+- If pull request (PR) operations fail (create/edit/close PRs, add labels), confirm the PAT has **Pull requests: Read and write**.
   - If **Pull requests** permissions are not available when creating a fine-grained PAT, verify the **resource owner** and check organization policies/restrictions for fine-grained PAT permissions.
 
 ### GHCR_TOKEN issues

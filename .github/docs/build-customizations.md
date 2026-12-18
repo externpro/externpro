@@ -45,7 +45,7 @@ with:
   buildpro_images: '["rocky9-gcc13"]'
 ```
 
-- Enable `tmate` on failure for CI debugging:
+- Start an interactive `tmate` session if the CMake workflow step fails (see [Debugging with tmate](tmate-debugging.md)):
 
 ```yaml
 with:
@@ -58,9 +58,12 @@ macOS builds run on GitHub-hosted runners and use the `cmake-build` action with 
 
 ### Customizing macOS
 
-The common knob is selecting a different workflow preset suffix via the shared input:
+The common knob is selecting a different workflow preset suffix via the shared input `cmake_workflow_preset_suffix` — e.g. to run the `ReleaseNoInstall` workflow preset instead of the default:
 
-- `cmake_workflow_preset_suffix`
+```yaml
+with:
+  cmake_workflow_preset_suffix: ReleaseNoInstall
+```
 
 ## Windows build matrix
 
