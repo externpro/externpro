@@ -959,9 +959,16 @@ def main():
                                              else -1,
                                              -dependers.get(r['pkg'], 0),
                                              r['repo'])):
-            if r['state'] != 'needs-dispatch' or open_prs >= WINDOW:
-                continue
             prior = r['note']
+            if open_prs >= WINDOW:
+                continue
+            # dispatch-eligible: needs-dispatch, plus blocked rows parked
+            # on a dispatch failure — flagged for attention but still
+            # retried each pass so a fixed cause self-recovers
+            if r['state'] != 'needs-dispatch' \
+               and not (r['state'] == 'blocked'
+                        and 'dispatch FAILED' in (prior or '')):
+                continue
             args = ['workflow', 'run', 'xpsync.yml', '-R', r['repo']]
             if RELEASE_TAG:
                 # members sync to the anchor branch — the .externpro
@@ -990,6 +997,11 @@ def main():
                 # stays needs-dispatch (retryable) — surface why
                 r['note'] = 'dispatch FAILED — ' \
                     + (err.splitlines()[0] if err else f'rc={rc}')
+                if 'dispatch FAILED' in (prior or ''):
+                    # second consecutive failure — flag for a human, but
+                    # the row stays dispatch-eligible: fixing the cause
+                    # (e.g. re-enabling Actions) self-recovers next pass
+                    r['state'] = 'blocked'
             if prior:
                 r['note'] += f' — {prior}'
             print(f'{"dispatched" if rc == 0 else "dispatch failed"} '
