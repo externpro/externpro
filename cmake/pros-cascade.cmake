@@ -9,3 +9,6 @@ set(xp_Threads REPO github.com/externpro/Threads TAG xpv1.0.5
 set(xp_nvJPEG2000 REPO github.com/externpro/nvJPEG2000 TAG xpv0.10.0.2
   MANIFEST_HASH SHA256=ffe3023fab8c46ac86b65b0fbdafb08ec495b4f1b22205775c27a76d4958c066
   )
+set(xp_nodexp REPO github.com/externpro/nodexp TAG xpv22.19.0.7
+  MANIFEST_HASH SHA256=03d54774818c0192fdcb36fc250ab9e6874d16aa9a631481803aa0a240f24393
+  )
