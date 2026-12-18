@@ -78,3 +78,6 @@ set(xp_wxWidgets REPO github.com/externpro/wxWidgets TAG xpv3.1.0.10
 set(xp_LuaBridge REPO github.com/externpro/LuaBridge TAG xpv2.10.7
   MANIFEST_HASH SHA256=35407e0f848b8fac1a8fabb49e545a89347ad58b514ac11710b49b6730adaf82
   )
+set(xp_googletest REPO github.com/externpro/googletest TAG xpv1.16.0.8
+  MANIFEST_HASH SHA256=267beb4f6c24badda1496f20a5f77dc137701e9bd7d1f6aec1a4fd7bb194b7fc
+  )
