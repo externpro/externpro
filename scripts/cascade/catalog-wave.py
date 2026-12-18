@@ -1067,12 +1067,14 @@ def main():
                 # Actions can be off with no audit-log event — the cause
                 # isn't surfaced; Administration scope flips it back
                 # and the same dispatch retries once
-                _, _, prc = gherr(['api', '-X', 'PUT',
+                _, perr, prc = gherr(['api', '-X', 'PUT',
                     f'repos/{r["repo"]}/actions/permissions',
-                    '-f', 'enabled=true'], token=PT)
+                    '-F', 'enabled=true'], token=PT)
                 if prc == 0:
                     reen = ' — Actions re-enabled'
                     _, err, rc = gherr(args, token=PT)
+                elif perr:
+                    reen = f' — re-enable failed: {perr.splitlines()[0]}'
             if rc == 0:
                 r['state'] = 'dispatched'
                 r['note'] = 'xpsync dispatched' + reen
@@ -1081,7 +1083,8 @@ def main():
             else:
                 # stays needs-dispatch (retryable) — surface why
                 r['note'] = 'dispatch FAILED — ' \
-                    + (err.splitlines()[0] if err else f'rc={rc}')
+                    + (err.splitlines()[0] if err else f'rc={rc}') \
+                    + reen
                 if r['repo'] in prev_fails:
                     # failed last pass too — flag blocked for a human;
                     # the row stays dispatch-eligible, so a fixed cause
