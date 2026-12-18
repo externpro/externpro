@@ -87,3 +87,6 @@ set(xp_wxx REPO github.com/externpro/wxx TAG xpv26.05
 set(xp_argon2 REPO github.com/externpro/argon2 TAG xpv20210625.8
   MANIFEST_HASH SHA256=dd486ebb133df7c6adc2aeaafef07e6c10fbd287fc50386f53177d2768a67926
   )
+set(xp_geos REPO github.com/externpro/geos TAG xpv3.14.1.2
+  MANIFEST_HASH SHA256=1bab505fd45fd80032a0b8b4d1cc547008b60e83e3b6be6e9689a8ffdef4f237
+  )
