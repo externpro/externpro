@@ -33,3 +33,6 @@ set(xp_rapidxml REPO github.com/externpro/rapidxml TAG xpv1.13.6
 set(xp_wirehair REPO github.com/externpro/wirehair TAG xpv23.12.02.5
   MANIFEST_HASH SHA256=94fc24933dce1337f697ee1f4f691b84572cc848d035fe0c2ec57348ad2a2184
   )
+set(xp_nasm REPO github.com/externpro/nasm TAG xpv2.14.02.6
+  MANIFEST_HASH SHA256=2efc90cc807c70c4ebc0c6f0c0b6266c507864b8a1965005040d4529ddacd609
+  )
