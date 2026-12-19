@@ -141,3 +141,6 @@ set(xp_boost REPO github.com/externpro/boost TAG xpv1.92.0.4
 set(xp_libssh2 REPO github.com/externpro/libssh2 TAG xpv1.9.0.6
   MANIFEST_HASH SHA256=1f5c8d4bcb866911cedcb8b973d8ce27779b2edb453b1f736cfa7af79a4406c3
   )
+set(xp_zmqpp REPO github.com/externpro/zmqpp TAG xpv4.2.0-47.6
+  MANIFEST_HASH SHA256=563f79f401a7fdb4af742fc357b4a57b2b176d8942ffe247d10ae6545e410d16
+  )
