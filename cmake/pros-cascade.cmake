@@ -36,8 +36,8 @@ set(xp_wirehair REPO github.com/externpro/wirehair TAG xpv23.12.02.5
 set(xp_nasm REPO github.com/externpro/nasm TAG xpv2.14.02.6
   MANIFEST_HASH SHA256=2efc90cc807c70c4ebc0c6f0c0b6266c507864b8a1965005040d4529ddacd609
   )
-set(xp_libiconv REPO github.com/externpro/libiconv TAG xpv1.18.10
-  MANIFEST_HASH SHA256=a3733d1715f8a00af31984b1639ab25cfa1bf6d575a9a637fc3a770b6893c533
+set(xp_libiconv REPO github.com/externpro/libiconv TAG xpv1.18.11
+  MANIFEST_HASH SHA256=b843ad208ceef5f81f658d645e431975aca22c95727de0398a5f95f436857865
   )
 set(xp_jpegxp REPO github.com/externpro/jpegxp TAG xpv6.25.5
   MANIFEST_HASH SHA256=85e77adc5a3ced26d6a9eb8ab67070162a3ae87cc389b5506fe25e28264fd528
