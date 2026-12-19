@@ -153,3 +153,6 @@ set(xp_azmq REPO github.com/externpro/azmq TAG xpv2025.11.30.4
 set(xp_wxInclude REPO github.com/externpro/wxInclude TAG xpv1.2.6
   MANIFEST_HASH SHA256=0420a0b66b531ee08e118c04ab264e1a3d5315f4a88bcf8a439de397ac02296f
   )
+set(xp_curl REPO github.com/externpro/curl TAG xpv7.80.0.6
+  MANIFEST_HASH SHA256=aedaece2873b3adbe8f2d8aab666e45697d33dff6ce192ad5cdcf82287f96304
+  )
