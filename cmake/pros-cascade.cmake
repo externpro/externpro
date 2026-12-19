@@ -156,3 +156,6 @@ set(xp_wxInclude REPO github.com/externpro/wxInclude TAG xpv1.2.6
 set(xp_curl REPO github.com/externpro/curl TAG xpv7.80.0.6
   MANIFEST_HASH SHA256=aedaece2873b3adbe8f2d8aab666e45697d33dff6ce192ad5cdcf82287f96304
   )
+set(xp_libexpat REPO github.com/externpro/libexpat TAG xpv2.2.5.6
+  MANIFEST_HASH SHA256=d75c70501c4829c64cf3d9f1487b9f2ab677f616e727cebe05a881bee0753e73
+  )
