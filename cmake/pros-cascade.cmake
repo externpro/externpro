@@ -168,3 +168,6 @@ set(xp_fecpp REPO github.com/externpro/fecpp TAG xpv0.10.3
 set(xp_libstrophe REPO github.com/externpro/libstrophe TAG xpv0.9.1.8
   MANIFEST_HASH SHA256=c66272263637e00c84eb41c47bd639f9582211807773a9c57cb50fb7b433acc9
   )
+set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv4.3.1.7
+  MANIFEST_HASH SHA256=9cf26205454de2669476c9204541226f6ea145840b15e62033b3c84fc16518d8
+  )
