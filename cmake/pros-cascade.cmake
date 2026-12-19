@@ -171,3 +171,6 @@ set(xp_libstrophe REPO github.com/externpro/libstrophe TAG xpv0.9.1.8
 set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv4.3.1.7
   MANIFEST_HASH SHA256=9cf26205454de2669476c9204541226f6ea145840b15e62033b3c84fc16518d8
   )
+set(xp_libspatialite REPO github.com/externpro/libspatialite TAG xpv5.1.0.10
+  MANIFEST_HASH SHA256=724cafb1a2b611e46fac3e70b7dcd556cb864530e6a16876202f99257f0c22f2
+  )
