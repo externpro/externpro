@@ -150,3 +150,6 @@ set(xp_activemq-cpp REPO github.com/externpro/activemq-cpp TAG xpv3.9.5.7
 set(xp_azmq REPO github.com/externpro/azmq TAG xpv2025.11.30.4
   MANIFEST_HASH SHA256=fa9bc28d408c591d2d03fbead71b4f7dce4859b30dc7e0d7a27b3084df6d9f2e
   )
+set(xp_wxInclude REPO github.com/externpro/wxInclude TAG xpv1.2.6
+  MANIFEST_HASH SHA256=0420a0b66b531ee08e118c04ab264e1a3d5315f4a88bcf8a439de397ac02296f
+  )
