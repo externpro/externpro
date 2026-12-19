@@ -1019,6 +1019,28 @@ def main():
     pins = anchor_pins(anchor) if RELEASE_TAG else set()
     dep_gate(rows, deps, pins)
 
+    # released but unpinned — a member report's coordinate run can die
+    # before pin-apply: the report is a one-shot, nothing re-fires it,
+    # and the member's dependents wait on the pin forever. re-dispatch
+    # the report once — pin-apply is idempotent — then park blocked
+    # for a human if it still doesn't land
+    for r in rows:
+        if not (RELEASE_TAG and r['state'] == 'released'
+                and r['pkg'] not in pins):
+            continue
+        if 'pin re-report' in PREV_NOTES.get(r['repo'], ''):
+            r['state'] = 'blocked'
+            r['note'] = 'released but pin never landed'
+        elif PT and not DRY:
+            _, err, rc = gherr(['api', f'repos/{REPO}/dispatches',
+                '-f', 'event_type=cascade-seed',
+                '-f', f'client_payload[node]={r["pkg"]}',
+                '-f', f'client_payload[tag]={r["rel_label"]}'], token=PT)
+            ACTED += rc == 0
+            r['note'] = ('pin re-report dispatched' if rc == 0 else
+                         'pin re-report failed: '
+                         + (err.splitlines()[0] if err else f'rc={rc}'))
+
     # log the status table before the paced merge/dispatch loops so a run
     # doesn't sit silent; re-rendered below for the issue PATCH
     table = render(rows, target_sha, lvl, opened)
