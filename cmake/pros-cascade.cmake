@@ -144,3 +144,6 @@ set(xp_libssh2 REPO github.com/externpro/libssh2 TAG xpv1.9.0.6
 set(xp_zmqpp REPO github.com/externpro/zmqpp TAG xpv4.2.0-47.6
   MANIFEST_HASH SHA256=563f79f401a7fdb4af742fc357b4a57b2b176d8942ffe247d10ae6545e410d16
   )
+set(xp_activemq-cpp REPO github.com/externpro/activemq-cpp TAG xpv3.9.5.7
+  MANIFEST_HASH SHA256=93f8ae14825130257ad00e89060b7800baa24a61a6a1309bc6c0df0f4762a95a
+  )
