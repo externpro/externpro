@@ -1217,7 +1217,10 @@ def main():
     # open NN.NN), externpro<yy> project + Status=In Progress
     subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
                     '--add-label', 'cascade'], capture_output=True)
-    titles = [m['title'] for m in (ghj(['api', f'repos/{REPO}/milestones?state=open']) or [])
+    ms = ghj(['api', f'repos/{REPO}/milestones?state=open'])
+    # an api error body parses as a dict, not a list — cosmetic dressing
+    # must skip on a transient, not sink the pass
+    titles = [m['title'] for m in (ms if isinstance(ms, list) else [])
               if re.fullmatch(r'\d+\.\d+', m['title'])]
     if titles:
         subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO, '--milestone',
