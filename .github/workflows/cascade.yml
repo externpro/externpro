@@ -128,7 +128,7 @@ jobs:
           REPO=${REPO#github.com/}
           TAG="${{ steps.pin.outputs.tag }}"
           NAME="${{ steps.pin.outputs.name }}"
-          REL=$(gh api "repos/${REPO}/releases/tags/${TAG}" 2>/dev/null || echo '{}')
+          REL=$(gh api "repos/${REPO}/releases/tags/${TAG}")
           DRAFT=$(echo "${REL}" | jq -r '.draft // false')
           # membership test: the tagged commit's .externpro gitlink records
           # the ref the repo synced to — a commit on a cascade/<seed> branch
@@ -138,23 +138,25 @@ jobs:
           ANCHOR="${NAME}-${TAG}"
           ANCHOR_NAME="${NAME}"
           MEMBER=false
-          GITLINK=$(gh api "repos/${REPO}/contents/.externpro?ref=${TAG}" --jq '.sha // empty' 2>/dev/null || true)
+          # each lookup must fail the step on error — a failed call
+          # otherwise reads as "not a member" and spawns a spurious wave
+          GITLINK=$(gh api "repos/${REPO}/contents/.externpro?ref=${TAG}" --jq '.sha // empty')
+          [ -n "${GITLINK}" ] || { echo ".externpro gitlink empty — cannot classify membership" >&2; exit 1; }
           git fetch origin >/dev/null
-          if [ -n "${GITLINK}" ]; then
-            for B in $(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||'); do
-              # member iff the gitlink is on the branch but NOT on main —
-              # branches fork from main, so every main commit is otherwise
-              # a trivial ancestor and every release would test member
-              if git merge-base --is-ancestor "${GITLINK}" "origin/cascade/${B}" 2>/dev/null \
-                 && ! git merge-base --is-ancestor "${GITLINK}" origin/main 2>/dev/null; then
-                ANCHOR="${B}"
-                ANCHOR_NAME="${B%-xpv*}"
-                MEMBER=true
-                echo ".externpro gitlink ${GITLINK:0:12} is on cascade/${B} — anchoring as member"
-                break
-              fi
-            done
-          fi
+          BRANCHES=$(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||')
+          for B in ${BRANCHES}; do
+            # member iff the gitlink is on the branch but NOT on main —
+            # branches fork from main, so every main commit is otherwise
+            # a trivial ancestor and every release would test member
+            if git merge-base --is-ancestor "${GITLINK}" "origin/cascade/${B}" 2>/dev/null \
+               && ! git merge-base --is-ancestor "${GITLINK}" origin/main 2>/dev/null; then
+              ANCHOR="${B}"
+              ANCHOR_NAME="${B%-xpv*}"
+              MEMBER=true
+              echo ".externpro gitlink ${GITLINK:0:12} is on cascade/${B} — anchoring as member"
+              break
+            fi
+          done
           [ "${MEMBER}" = "true" ] || echo "gitlink not on any cascade/* branch — new seed '${ANCHOR}'"
           SKIP=false
           if [ "${DRAFT}" = "true" ] && [ "${MEMBER}" = "false" ]; then
