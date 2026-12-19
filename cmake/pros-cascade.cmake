@@ -159,3 +159,6 @@ set(xp_curl REPO github.com/externpro/curl TAG xpv7.80.0.6
 set(xp_libexpat REPO github.com/externpro/libexpat TAG xpv2.2.5.6
   MANIFEST_HASH SHA256=d75c70501c4829c64cf3d9f1487b9f2ab677f616e727cebe05a881bee0753e73
   )
+set(xp_openh264 REPO github.com/externpro/openh264 TAG xpv1.4.0.5
+  MANIFEST_HASH SHA256=929934283922fb976aa4bc6095331c9c7afd98b1b1ced0758f2e053e2bee7f54
+  )
