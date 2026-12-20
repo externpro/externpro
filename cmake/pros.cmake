@@ -43,8 +43,8 @@ set(xp_fecpp REPO github.com/externpro/fecpp TAG xpv0.10.3
   MANIFEST_HASH SHA256=99e01dad50285d5d55923bb42687759a7fb863e1b3efc6f95a650c71e00705c5
   )
 # pre-release: no windows package
-set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv4.3.1.6
-  MANIFEST_HASH SHA256=dd103fe7797bad16726edd70fe43180b5e24940f3e84180df520af53840bccd9
+set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv4.3.1.7
+  MANIFEST_HASH SHA256=9cf26205454de2669476c9204541226f6ea145840b15e62033b3c84fc16518d8
   )
 set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv4.3.1.7
   MANIFEST_HASH SHA256=9cf26205454de2669476c9204541226f6ea145840b15e62033b3c84fc16518d8
