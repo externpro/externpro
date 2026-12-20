@@ -666,7 +666,8 @@ jobs:
           } > commitmsg.txt
           # Tracking:, not Resolves — an auto-closed issue would slip past
           # the folded job's close+Status update
-          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          # --state all: a completed wave's issue is already closed here
+          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           [ -z "${NUM}" ] || echo "- Tracking: https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}" >> commitmsg.txt
           git commit -F commitmsg.txt
           git push origin "cascade/${SEED}"
@@ -678,7 +679,8 @@ jobs:
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
           MODE="${{ steps.foldseed.outputs.mode }}"
-          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          # --state all: a completed wave's issue is already closed here
+          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           ISSUETXT="its tracking issue"
           [ -z "${NUM}" ] || ISSUETXT="its tracking issue https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}"
           if [ "${MODE}" = "abort" ]; then
@@ -713,6 +715,11 @@ jobs:
             echo "updated existing PR: ${PR}"
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || true
+          # the wave's closing comment names what's next — drop the
+          # actual link once the PR exists (the issue may already be
+          # closed; comments still post)
+          [ -z "${NUM}" ] || gh issue comment "${NUM}" -R "${GITHUB_REPOSITORY}" \
+            --body "fold PR: ${PR}" || true
           AMVAR=$(gh variable get AUTO_MERGE 2>/dev/null || echo false)
           if [ "${{ inputs.auto_merge || false }}" = "true" ] || [ "${AMVAR}" = "true" ]; then
             # merge under the PAT, not GITHUB_TOKEN — an actions-actor merge
@@ -798,7 +805,9 @@ jobs:
               --search "\"cascade: ${NAME}-\" in:title" --json number --jq '.[0].number // empty')
             MSG="pinned to main via ${PR_URL} — \`${HEAD_REF}\` deleted"
           else
-            NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
+            # --state all: a completed wave's issue is already closed —
+            # NUM still needed for the Status→Done flip + audit comment
+            NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
             if [[ "${PR_TITLE}" == abort* ]]; then
               MSG="aborted — completed prefix folded to main via ${PR_URL} — \`${HEAD_REF}\` deleted; unfinished edges surface as depsMismatchCount on main"
             else
