@@ -63,6 +63,12 @@ COLD_ADVANCE = int(os.environ.get('ADVANCE_COLD_SECONDS') or '300')
 CHAINED = os.environ.get('CHAINED_ADVANCE') == 'true'
 TRACKING_ISSUE = os.environ.get('TRACKING_ISSUE') or ''
 WAVE_REPOS = [r for r in re.split(r'[,\s]+', os.environ.get('WAVE_REPOS') or '') if r]
+# build-order's notification list — out-of-org dependents of wave
+# members ({"name","repo","depends_on","level"}); not wave rows
+try:
+    EXTERNALS = json.loads(os.environ.get('WAVE_EXTERNAL') or '[]')
+except json.JSONDecodeError:
+    EXTERNALS = []
 ISSUE_TITLE = os.environ.get('ISSUE_TITLE') or ''
 ANCHOR = os.environ.get('ANCHOR') or ''
 NOW = datetime.now(timezone.utc)
@@ -95,6 +101,15 @@ def icon(s):
 # progress on their own are exempt: deferred-macOS (parked on hosted
 # macOS capacity), stuck/blocked (parked on human attention)
 IN_FLIGHT = {'dispatched', 'in-flight', 'running-macOS', 'ready'}
+
+def fmt_checks(g=0, pend=0, mq=0, mr=0, f=0):
+    """compact build tally for the notes column: 🟢 green, ⚪ pending,
+    🟡 macOS queued/parked, 🟠 macOS on-runner, 🔴 failed —
+    zero counts omitted"""
+    return ' '.join(x for x in (
+        f'🟢{g}' if g else '', f'⚪{pend}' if pend else '',
+        f'🟡{mq}' if mq else '', f'🟠{mr}' if mr else '',
+        f'🔴{f}' if f else '') if x)
 # states that can still move on the next pass — parked rows (stuck,
 # blocked, waiting, needs-dispatch) don't sustain the wave's
 # self-chain: they wait for the sparse cron or a manual re-run
@@ -105,6 +120,7 @@ LIVE = {'dispatched', 'in-flight', 'running-macOS', 'deferred-macOS',
 LABEL = {'deferred-macOS': 'macOS', 'running-macOS': 'macOS',
          'needs-dispatch': 'queued'}
 ACTED = 0  # merges + dispatches + closes + re-queues made this pass
+PREV_NOTES = {}  # repo → last pass's table row, parsed from the issue body
 
 
 def gherr(args, token=None):
@@ -139,13 +155,17 @@ def ghs(args, token=None):
 
 
 def catalog():
-    """deps.json on main → ({pkg: owner/repo}, edges)"""
+    """deps.json on main → ({pkg: owner/repo}, edges, external pkgs)
+    — external = catalog nodes whose repo org isn't the catalog's
+    (build-order's notification list; the wave can't drive them)"""
     raw, _ = gh(['api', f'repos/{REPO}/contents/cmake/deps.json', '--jq', '.content'])
     if not raw:
         sys.exit('could not fetch deps.json')
     d = json.loads(base64.b64decode(raw))
     repos = {k: v['repo'].removeprefix('github.com/') for k, v in d['nodes'].items()}
-    return repos, d['edges']
+    org = d.get('catalog', '/').partition('/')[0]
+    ext = {k for k, v in repos.items() if v.partition('/')[0] != org}
+    return repos, d['edges'], ext
 
 
 def graph(pkgs, edges, rowset):
@@ -238,10 +258,7 @@ def classify(repo, pr):
         else:
             q += 1
     total = p + q + mp + mr + mc + f
-    summary = f'{p} green' \
-        + (f', {q} pending' if q else '') \
-        + (f', {mp + mr + mc} macOS' if mp + mr + mc else '') \
-        + (f', {f} failed' if f else '') if total else 'no checks'
+    summary = fmt_checks(p, q, mp + mc, mr, f) if total else ''
     age = age_min(pr.get('createdAt'))
     if not checks:
         if age < MACOS_MIN:
@@ -286,9 +303,9 @@ def classify(repo, pr):
              if m), None)
         prq = max(run_attempts(repo, macos_run) - 1, 0)
         if mr:
-            return 'running-macOS', summary, 'only macOS outstanding', prq
+            return 'running-macOS', summary, '', prq
         if mp:
-            return 'deferred-macOS', summary, 'only macOS outstanding', prq
+            return 'deferred-macOS', summary, '', prq
         if mc and cancelled_run:
             if PT and not DRY:
                 _, rc = gh(['run', 'rerun', cancelled_run, '-R', repo, '--failed'],
@@ -364,14 +381,19 @@ def release_probe(repo):
 
 
 def tag_build(repo, merged_at):
-    """→ (tag, url, attempts, park) for the tag build following a sync
-    merge: the newest xpBuild run on an xpv* ref that postdates the
-    merge — head_branch IS the tag name. park is 'deferred-macOS' when
-    every unfinished job is queued on hosted macOS, 'running-macOS'
-    once a macOS job is picked up — the same taxonomy as sync-PR
-    checks, so a parked tag build parks the row (and the wave's cold
-    skip) identically. None while the tag isn't minted or the build
-    hasn't started"""
+    """→ (tag, url, attempts, park, tally, concl, scar) for the tag
+    build following a sync merge: the newest xpBuild run on an xpv*
+    ref that postdates the merge — head_branch IS the tag name. park
+    is 'deferred-macOS' when every unfinished job is queued on hosted
+    macOS, 'running-macOS' once a macOS job is picked up — the same
+    taxonomy as sync-PR checks, so a parked tag build parks the row
+    (and the wave's cold skip) identically. concl is the run's
+    conclusion (uppercase) once completed. scar marks a 'failure'
+    that's pure needs-propagation — a cancelled sibling stamped its
+    zero-step dependents failed — which re-runs heal for free; only a
+    job that ran steps and still failed spends the caller's one-shot
+    budget. None while the tag isn't minted or the build hasn't
+    started"""
     runs = (ghj(['api', f'repos/{repo}/actions/workflows/xpbuild.yml'
                      '/runs?per_page=10'], token=PT) or {}) \
         .get('workflow_runs', [])
@@ -381,18 +403,44 @@ def tag_build(repo, merged_at):
     if not run:
         return None
     park = None
-    if run.get('status') != 'completed':
-        open_jobs = [j for j in (ghj(['api',
+    tally = ''
+    scar = False
+    concl = (run.get('conclusion') or '').upper()
+    if run.get('status') != 'completed' or concl in FAILED:
+        jobs = (ghj(['api',
                      f'repos/{repo}/actions/runs/{run["id"]}/jobs'
                      '?per_page=100'], token=PT) or {}).get('jobs', [])
-                     if j.get('status') != 'completed']
+        g = f = q = mq = mr = 0
+        for j in jobs:
+            name, jc = j.get('name', ''), (j.get('conclusion') or '').upper()
+            if jc in GREEN:
+                g += 1
+            elif name.startswith('macos') and jc == 'CANCELLED':
+                mq += 1  # parked pending the cancel-requeue self-heal
+            elif jc in FAILED:
+                f += 1
+            elif name.startswith('macos'):
+                mq += 1 if j.get('status') != 'in_progress' else 0
+                mr += 1 if j.get('status') == 'in_progress' else 0
+            else:
+                q += 1
+        tally = fmt_checks(g, q, mq, mr, f)
+        open_jobs = [j for j in jobs if j.get('status') != 'completed']
         if open_jobs and all(j.get('name', '').startswith('macos')
                              for j in open_jobs):
             park = ('running-macOS'
                     if any(j.get('status') == 'in_progress'
                            for j in open_jobs) else 'deferred-macOS')
+        # every failed job ran zero steps — nothing could have failed
+        # on its own: all are needs-propagation scars (a cancelled
+        # sibling's stamp, which outlives the cancelled leg across
+        # attempts). re-runs are the heal and stay free
+        scar = bool(f) and all(
+            not j.get('steps') for j in jobs
+            if (j.get('conclusion') or '').upper() in FAILED)
     return (run['head_branch'], run['html_url'],
-            max((run.get('run_attempt') or 1) - 1, 0), park)
+            max((run.get('run_attempt') or 1) - 1, 0), park, tally, concl,
+            scar)
 
 
 def repo_state(pkg, repo, target_sha):
@@ -452,20 +500,6 @@ def repo_state(pkg, repo, target_sha):
         row.update(state=state, url=pr['url'], checks=summary, note=note,
                    num=pr['number'], prq=prq)
         return row
-    run = ghj(['run', 'list', '-R', repo, '--workflow', 'xpsync.yml', '--limit', '1',
-               '--json', 'status,conclusion,url'], token=PT)
-    run = run[0] if run else {}
-    if run.get('status') in ('queued', 'in_progress'):
-        row.update(state='in-flight', note=f'[sync running]({run["url"]})')
-        return row
-    if run.get('conclusion') == 'failure':
-        # a failed sync run retries like a never-synced repo: its only
-        # retry path is another dispatch, and xpsync resumes on the
-        # repo's xpsync branch so a fix committed there is picked up;
-        # a failing sync-PR build re-triggers itself on push, so it
-        # stays blocked pending that fix — no dispatch needed
-        row.update(state='needs-dispatch', note=f'last [sync failed]({run["url"]})')
-        return row
     gitlink = ghs(['api', f'repos/{repo}/contents/.externpro', '--jq', '.sha'], token=PT)
     if RELEASE_TAG:
         # membership test, same as the coordinator's: synced means the
@@ -491,6 +525,27 @@ def repo_state(pkg, repo, target_sha):
     else:
         row['state'] = 'needs-dispatch'
         row['note'] = 'legacy .devcontainer layout' if not gitlink else ''
+    if row['state'] != 'synced':
+        # only unsynced repos care about xpsync activity — a member's
+        # scheduled/manual sync run must not shadow a synced member's
+        # released state (nor hold a dispatch-window slot)
+        run = ghj(['run', 'list', '-R', repo, '--workflow', 'xpsync.yml',
+                   '--limit', '1', '--json', 'status,conclusion,url'],
+                  token=PT)
+        run = run[0] if run else {}
+        if run.get('status') in ('queued', 'in_progress'):
+            row.update(state='in-flight',
+                       note=f'[sync running]({run["url"]})')
+            return row
+        if run.get('conclusion') == 'failure':
+            # a failed sync run retries like a never-synced repo: its
+            # only retry path is another dispatch, and xpsync resumes on
+            # the repo's xpsync branch so a fix committed there is picked
+            # up; a failing sync-PR build re-triggers itself on push, so
+            # it stays blocked pending that fix — no dispatch needed
+            row.update(state='needs-dispatch',
+                       note=f'last [sync failed]({run["url"]})')
+            return row
     if row['state'] == 'synced' and RELEASE_TAG:
         # under release_tag the wave's done-state is a published release:
         # synced means the sync PR merged — now watch the tag→build→
@@ -503,8 +558,33 @@ def repo_state(pkg, repo, target_sha):
         tb = tag_build(repo, merged_at)
         if tb:
             row['relq'] = tb[2]
+            if tb[4]:
+                row['checks'] = tb[4]
             if not done and tb[3]:
                 row['state'] = tb[3]
+            if not done and tb[5] in FAILED:
+                # a completed failed tag build never releases — re-run
+                # failed jobs to heal. scars (every 'failure' is a
+                # zero-step needs-propagation stamp from a cancelled
+                # sibling) re-run for free — they can recur on every
+                # attempt macOS loses to capacity; real failures get
+                # one shot, then park blocked
+                if not tb[6] \
+                        and 'tag build re-run' in PREV_NOTES.get(repo, ''):
+                    row['state'] = 'blocked'
+                    row['note'] = 'tag build failed again after re-run'
+                elif PT and not DRY:
+                    _, rc = gh(['run', 'rerun', tb[1].rsplit('/', 1)[-1],
+                                '-R', repo, '--failed'], token=PT)
+                    ACTED += rc == 0
+                    if rc != 0:
+                        row['note'] = f'tag build re-run failed (rc={rc})'
+                    elif not tb[6]:
+                        # the one-shot marker — parsed back from the
+                        # previous table; scars re-run unnoted
+                        row['note'] = 'tag build re-run dispatched'
+                else:
+                    row['note'] = 'tag build failed — would re-run'
         if done and rel_url:
             row['release'], row['rel_label'] = rel_url, \
                 rel_url.rsplit('/', 1)[-1]
@@ -513,9 +593,7 @@ def repo_state(pkg, repo, target_sha):
         else:
             row['release'] = rel_url or '—'
         row['note'] = row['note'] or (
-            '' if done
-            else 'tag build — only macOS outstanding' if tb and tb[3]
-            else 'tag/release pending')
+            '' if done or (tb and tb[3]) else 'tag/release pending')
     if not row['url'] and (row['state'] == 'synced'
                            or (RELEASE_TAG and row['state']
                                in ('released', 'in-flight',
@@ -533,10 +611,9 @@ def repo_state(pkg, repo, target_sha):
             row['url'], row['num'] = mpr['url'], mpr['number']
             g = sum(1 for c in pr_checks(repo, mpr['headRefOid'])
                     if c['state'] in GREEN)
-            if g:
-                row['checks'] = f'{g} green'
-            row['note'] = row['note'] or (
-                'released' if row['state'] == 'released' else 'merged')
+            # backfill only — a live tag build's own tally already set
+            if g and row['checks'] in ('', '—'):
+                row['checks'] = fmt_checks(g)
             # how many re-queues did the merged PR's run take — the run's
             # attempt count survives the merge (rerun --failed replays in
             # place), so attempts - 1 ≈ macOS capacity re-queues
@@ -571,7 +648,7 @@ def seed_row(anchor, pkgs):
         g = sum(1 for c in pr_checks(repo, mpr['headRefOid'])
                 if c['state'] in GREEN)
         if g:
-            row['checks'] = f'{g} green'
+            row['checks'] = fmt_checks(g)
         wr = (ghj(['api', f'repos/{repo}/actions/runs'
                    f'?head_sha={mpr["headRefOid"]}&per_page=10'],
                   token=PT) or {}).get('workflow_runs', [])
@@ -736,8 +813,8 @@ def render(rows, target_sha, lvl, opened=''):
              + (f' · {NOW.astimezone(LOCAL_TZ):%H:%M %Z}'
                 if LOCAL_TZ else '') + '_',
              (f'_wave open {age}_' if age else ''), '',
-             '| repo | level | state | sync PR | checks | release | notes |',
-             '|---|---|---|---|---|---|---|']
+             '| repo | level | state | sync PR | release | notes |',
+             '|---|---|---|---|---|---|']
     for s in STATES:
         for r in rows:
             if r['state'] != s:
@@ -749,10 +826,13 @@ def render(rows, target_sha, lvl, opened=''):
                    if r['release'] != '—' else '—')
             if rel != '—' and r.get('relq'):
                 rel += f" reQx{r['relq']}"
+            notes = (r['checks']
+                     + (f' · {r["note"]}' if r['note'] else '')
+                     if r['checks'] not in ('', '—')
+                     else r['note'])
             lines.append(f"| [{r['repo']}](https://github.com/{r['repo']}) "
-                         f"| {lvl.get(r['pkg'], '—')} "
-                         f"| {icon(r['state'])} {LABEL.get(r['state'], r['state'])} "
-                         f"| {pr} | {r['checks']} | {rel} | {r['note']} |")
+                         f"| {lvl.get(r['pkg'], '—')} | {icon(r['state'])} "
+                         f"| {pr} | {rel} | {notes} |")
     counts = {s: sum(1 for r in rows if r['state'] == s) for s in STATES}
     lines += ['', ' · '.join(f'{icon(s)} {LABEL.get(s, s)}: {counts[s]}'
                             for s in STATES if counts[s]), '',
@@ -776,8 +856,28 @@ def dependents(seed_pkg, edges, pkgs):
     return out
 
 
+def queued_behind():
+    """true if a run of this workflow is already queued — the group is
+    FIFO so queued == newer, and every pass fully re-derives the table,
+    so this pass would be superseded before anyone reads it"""
+    ref = os.environ.get('GITHUB_WORKFLOW_REF', '')
+    wf = ref.split('@')[0].rsplit('/', 1)[-1] or 'cascade.yml'
+    runs = ghj(['api', f'repos/{REPO}/actions/workflows/{wf}/runs'
+                    '?per_page=15']) or {}
+    return any(r.get('status') in ('queued', 'waiting', 'pending', 'requested')
+               for r in runs.get('workflow_runs', []))
+
+
 def main():
     global LOCAL_TZ, ACTED
+    # stale-chain skip: a chained advance with anything queued behind it
+    # is pure waste — the newer run re-renders the same table. exit
+    # without the advance output so no extra run is chained; the chain
+    # continues via the queued run's own pass
+    if CHAINED and queued_behind():
+        print('stale advance — a newer run is queued; skipping '
+              '(it re-derives the same table)')
+        sys.exit(0)
     LOCAL_TZ = actor_tz()
     prefixes, default_title = issue_prefixes()
     url, used_prefix, issue_title, opened = find_issue(prefixes)
@@ -786,7 +886,10 @@ def main():
         # (schedule) runs and named/all seeds just advance existing ones;
         # an idle schedule tick exits quietly, an explicit seed is a failure
         print('no open wave tracking issue — nothing to advance')
-        sys.exit(1 if SEED else 0)
+        # a member report for a completed wave is benign — coordinate
+        # already declined to resurrect it (empty tracking issue);
+        # only a report claiming a live issue is a failure
+        sys.exit(1 if os.environ.get('TRACKING_ISSUE') else 0)
     global RELEASE_TAG
     # discovery runs infer the mode from the issue adopted
     RELEASE_TAG = RELEASE_TAG or used_prefix.startswith('cascade:') \
@@ -797,6 +900,14 @@ def main():
     # branch, and done additionally requires the dep's pin landed there
     body, _ = gh(['issue', 'view', url.rsplit('/', 1)[-1], '-R', REPO,
                   '--json', 'body', '--jq', '.body']) if url else ('', 0)
+    # the issue body is the only state that survives between passes —
+    # row notes flag repeats for escalation (dispatch failures, tag
+    # build re-runs)
+    PREV_NOTES.clear()
+    for _line in (body or '').splitlines():
+        _m = re.search(r'\(https://github\.com/([^)]+)\)', _line)
+        if _m:
+            PREV_NOTES[_m.group(1)] = _line
     # cold skip — chain links only: if the last rendered pass parked
     # every live row on macOS capacity, nothing can move until GitHub
     # hands out a runner, so the full per-repo derivation re-runs at
@@ -826,7 +937,7 @@ def main():
 
     # row set: WAVE_REPOS when the coordinator delegates its affected set,
     # else the anchor's dependents (named seeds), else the whole catalog
-    pkgs, edges = catalog()
+    pkgs, edges, externals = catalog()
     repo_of = dict(pkgs)
     if WAVE_REPOS:
         pkg_of = {v: k for k, v in pkgs.items()}
@@ -839,6 +950,11 @@ def main():
         rowset = dependents(anchor.partition('-xpv')[0], edges, pkgs)
     else:
         rowset = set(pkgs)
+    # externals (out-of-org dependents) are never wave rows — a pass
+    # whose rowset fell back to all catalog nodes would try dispatching
+    # on repos the token can't reach (and flicker the row in/out as
+    # WAVE_REPOS comes and goes)
+    rowset -= externals
     deps, lvl = graph(pkgs, edges, rowset)
 
     # wave baseline: tag waves use the anchor tip (advancing as member
@@ -906,6 +1022,28 @@ def main():
     pins = anchor_pins(anchor) if RELEASE_TAG else set()
     dep_gate(rows, deps, pins)
 
+    # released but unpinned — a member report's coordinate run can die
+    # before pin-apply: the report is a one-shot, nothing re-fires it,
+    # and the member's dependents wait on the pin forever. re-dispatch
+    # the report once — pin-apply is idempotent — then park blocked
+    # for a human if it still doesn't land
+    for r in rows:
+        if not (RELEASE_TAG and r['state'] == 'released'
+                and r['pkg'] not in pins):
+            continue
+        if 'pin re-report' in PREV_NOTES.get(r['repo'], ''):
+            r['state'] = 'blocked'
+            r['note'] = 'released but pin never landed'
+        elif PT and not DRY:
+            _, err, rc = gherr(['api', f'repos/{REPO}/dispatches',
+                '-f', 'event_type=cascade-seed',
+                '-f', f'client_payload[node]={r["pkg"]}',
+                '-f', f'client_payload[tag]={r["rel_label"]}'], token=PT)
+            ACTED += rc == 0
+            r['note'] = ('pin re-report dispatched' if rc == 0 else
+                         'pin re-report failed: '
+                         + (err.splitlines()[0] if err else f'rc={rc}'))
+
     # log the status table before the paced merge/dispatch loops so a run
     # doesn't sit silent; re-rendered below for the issue PATCH
     table = render(rows, target_sha, lvl, opened)
@@ -919,8 +1057,8 @@ def main():
         for r in rows:
             if r['state'] != 'ready':
                 continue
-            out, rc = gh(['pr', 'merge', str(r['num']), '-R', r['repo'],
-                          '--merge', '--delete-branch'], token=PT)
+            out, err, rc = gherr(['pr', 'merge', str(r['num']), '-R', r['repo'],
+                                  '--merge', '--delete-branch'], token=PT)
             if rc == 0:
                 r['state'] = 'synced'
                 r['note'] = 'merged'
@@ -932,7 +1070,8 @@ def main():
                 subprocess.run(['python3', protect, '--apply', r['repo']],
                                env={**os.environ, 'GH_TOKEN': PT})
             else:
-                r['note'] = f'merge failed: {out or rc}'
+                r['note'] = 'merge failed: ' \
+                    + (err.splitlines()[0] if err else (out or f'rc={rc}'))
             print(f'{"merged" if rc == 0 else "merge failed"} '
                   f'{r["repo"]}#{r["num"]}', flush=True)
             if MERGE_PACE:
@@ -953,15 +1092,25 @@ def main():
     # unblocks level-1 deps lands ahead of leaf repos nothing waits on
     dependers = {k: sum(1 for d in deps.values() if k in d) for k in rowset}
     open_prs = sum(1 for r in rows if r['state'] in IN_FLIGHT)
+    # repos whose last pass recorded a dispatch failure
+    prev_fails = {r for r, n in PREV_NOTES.items()
+                  if 'dispatch FAILED' in n}
     if PT and not DRY:
         for r in sorted(rows, key=lambda r: (lvl[r['pkg']]
                                              if isinstance(lvl[r['pkg']], int)
                                              else -1,
                                              -dependers.get(r['pkg'], 0),
                                              r['repo'])):
-            if r['state'] != 'needs-dispatch' or open_prs >= WINDOW:
-                continue
             prior = r['note']
+            if open_prs >= WINDOW:
+                continue
+            # dispatch-eligible: needs-dispatch, plus rows parked on a
+            # dispatch failure — flagged for attention but still retried
+            # each pass so a fixed cause self-recovers
+            if r['state'] != 'needs-dispatch' \
+               and not (r['state'] == 'blocked'
+                        and r['repo'] in prev_fails):
+                continue
             args = ['workflow', 'run', 'xpsync.yml', '-R', r['repo']]
             if RELEASE_TAG:
                 # members sync to the anchor branch — the .externpro
@@ -970,15 +1119,44 @@ def main():
                 args += ['-f', f'target_ref=cascade/{anchor}',
                          '-f', 'release_tag=true']
             _, err, rc = gherr(args, token=PT)
+            reen = ''
+            if rc != 0 and 'Actions has been disabled' in err:
+                # Actions can be off with no audit-log event — the cause
+                # isn't surfaced; Administration scope flips it back
+                # and the same dispatch retries once
+                _, perr, prc = gherr(['api', '-X', 'PUT',
+                    f'repos/{r["repo"]}/actions/permissions',
+                    '-F', 'enabled=true'], token=PT)
+                if prc == 0:
+                    # enablement takes a few seconds to propagate —
+                    # an immediate retry can still 422 on the stale flag
+                    time.sleep(5)
+                    _, err, rc = gherr(args, token=PT)
+                    if rc == 0:
+                        reen = ' — Actions re-enabled'
+                    elif 'Actions has been disabled' in err:
+                        # the PUT is accepted but can't clear a fork's
+                        # Actions gate — only the repo's Actions-tab
+                        # banner can
+                        reen = ' — API re-enable no-op; enable via Actions tab'
+                elif perr:
+                    reen = f' — re-enable failed: {perr.splitlines()[0]}'
             if rc == 0:
                 r['state'] = 'dispatched'
-                r['note'] = 'xpsync dispatched'
+                r['note'] = 'xpsync dispatched' + reen
                 open_prs += 1
                 ACTED += 1
             else:
                 # stays needs-dispatch (retryable) — surface why
                 r['note'] = 'dispatch FAILED — ' \
-                    + (err.splitlines()[0] if err else f'rc={rc}')
+                    + (err.splitlines()[0] if err else f'rc={rc}') \
+                    + reen
+                if r['repo'] in prev_fails:
+                    # failed last pass too — flag blocked for a human;
+                    # the row stays dispatch-eligible, so a fixed cause
+                    # (e.g. re-enabling Actions) self-recovers on a
+                    # later pass
+                    r['state'] = 'blocked'
             if prior:
                 r['note'] += f' — {prior}'
             print(f'{"dispatched" if rc == 0 else "dispatch failed"} '
@@ -1022,7 +1200,12 @@ def main():
     # done-state is synced under release_tag=false, released under
     # release_tag=true — a wave whose rows all reached it is complete
     done = 'released' if RELEASE_TAG else 'synced'
-    complete = bool(rows) and all(r['state'] == done for r in rows)
+    # a tag wave isn't complete until releases are pinned too — the pin
+    # can lag the release (its report lands moments after this pass's
+    # anchor fetch); closing early strands the fold, which requires pins
+    complete = bool(rows) and all(
+        r['state'] == done and (not RELEASE_TAG or r['pkg'] in pins)
+        for r in rows)
 
     # tracking issue: reuse the open wave issue, else create (unless
     # there's nothing left to track)
@@ -1042,7 +1225,10 @@ def main():
     # open NN.NN), externpro<yy> project + Status=In Progress
     subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
                     '--add-label', 'cascade'], capture_output=True)
-    titles = [m['title'] for m in (ghj(['api', f'repos/{REPO}/milestones?state=open']) or [])
+    ms = ghj(['api', f'repos/{REPO}/milestones?state=open'])
+    # an api error body parses as a dict, not a list — cosmetic dressing
+    # must skip on a transient, not sink the pass
+    titles = [m['title'] for m in (ms if isinstance(ms, list) else [])
               if re.fullmatch(r'\d+\.\d+', m['title'])]
     if titles:
         subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO, '--milestone',
@@ -1054,6 +1240,38 @@ def main():
         fh.write(table)
     subprocess.run(['gh', 'issue', 'edit', num, '-R', REPO,
                     '--body-file', '/tmp/catalog-wave.md'], check=True)
+
+    # external dependents (out-of-org; build-order's notification list)
+    # aren't wave rows — a marker comment is the reminder that the wave
+    # leaves them behind. find-or-create; PATCH on drift
+    if EXTERNALS:
+        cbody = ('<!-- cascade-externals -->\n'
+                 '**Outside the wave** — dependents of wave members whose '
+                 "repos sit outside the catalog's org scope. Not driven "
+                 "or tracked here — they unblock when the wave's pins fold "
+                 'to the default branch, then propagate on their own machinery:\n\n'
+                 + '\n'.join(
+                     f"- [{e['name']}](https://{e['repo'].removeprefix('https://')})"
+                     f" — level {e.get('level', '?')}, waits on "
+                     + ', '.join(f'`{d}`' for d in e.get('depends_on') or [])
+                     for e in sorted(EXTERNALS,
+                                     key=lambda x: (x.get('level') or 0,
+                                                    x.get('name') or ''))))
+        prev = next((c for c in (ghj(['api', f'repos/{REPO}/issues/{num}'
+                                      '/comments?per_page=100'], token=PT) or [])
+                     if '<!-- cascade-externals -->' in (c.get('body') or '')),
+                    None)
+        if prev and prev['body'] != cbody:
+            _, rc = gh(['api', f'repos/{REPO}/issues/comments/{prev["id"]}',
+                        '-X', 'PATCH', '-f', f'body={cbody}'], token=PT)
+        elif not prev:
+            _, rc = gh(['issue', 'comment', num, '-R', REPO,
+                        '--body', cbody], token=PT)
+        else:
+            rc = 0
+        if rc != 0:
+            print('could not maintain externals comment', flush=True)
+
     summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary_path:
         with open(summary_path, 'a') as fh:
@@ -1076,16 +1294,33 @@ def main():
                   f'fold for cascade/{anchor}'
                   + (f' — {err.splitlines()[0]}' if err else ''), flush=True)
 
-    # a complete wave closes its tracking issue — the final table was
-    # PATCHed above; tag waves dispatched their fold PR just now
+    # a complete wave posts its terminal comment once — the marker
+    # dedupes repeat passes while the fold is pending. tag waves stay
+    # OPEN until the fold merges — the folded job closes them with the
+    # 'folded to main' audit comment; closing at completion would
+    # strand a stalled fold with no open tracking surface. syncs waves
+    # have no fold — for them the close is terminal
     if complete:
-        gh(['issue', 'comment', num, '-R', REPO, '--body',
-            f'wave complete — all {len(rows)} members {done}'], token=PT)
-        _, rc = gh(['issue', 'close', num, '-R', REPO], token=PT)
-        print('wave complete — ' +
-              (f'closed tracking issue {url}' if rc == 0 else
-               f'FAILED to close {url} (PTOKEN lacks issues scope?)'),
-              flush=True)
+        body = f'wave complete — all {len(rows)} members {done}'
+        if RELEASE_TAG and anchor:
+            body += (f' — next: the fold PR on `cascade/{anchor}` '
+                     'merges the pins into pros.cmake; its merge '
+                     'closes this issue')
+        posted = any('<!-- wave-complete -->' in (c.get('body') or '')
+                     for c in (ghj(['api', f'repos/{REPO}/issues/{num}'
+                                    '/comments?per_page=100'], token=PT) or []))
+        if not posted:
+            gh(['issue', 'comment', num, '-R', REPO, '--body',
+                f'<!-- wave-complete -->\n{body}'], token=PT)
+        if RELEASE_TAG and anchor:
+            print(f'wave complete — fold pending on cascade/{anchor}; '
+                  'issue closes at merge', flush=True)
+        else:
+            _, rc = gh(['issue', 'close', num, '-R', REPO], token=PT)
+            print('wave complete — ' +
+                  (f'closed tracking issue {url}' if rc == 0 else
+                   f'FAILED to close {url} (PTOKEN lacks issues scope?)'),
+                  flush=True)
 
     # wave self-chain: the workflow re-dispatches itself while the wave
     # can still move (this pass acted, or live rows remain); a parked

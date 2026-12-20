@@ -7,8 +7,14 @@ import json, re, sys
 
 anchor_name = sys.argv[1]
 if anchor_name.startswith('catalog-'):
-    # catalog waves expect a pin for every catalog node
-    expected = set(json.load(open('cmake/deps.json'))['nodes'])
+    # catalog waves expect a pin for every in-org catalog node —
+    # externals (other orgs' repos) are never wave members, so no
+    # member report can ever pin them
+    d = json.load(open('cmake/deps.json'))
+    org = d['catalog'].partition('/')[0]
+    expected = {k for k, v in d['nodes'].items()
+                if v['repo'].removeprefix('github.com/')
+                .partition('/')[0] == org}
 else:
     bo = json.load(open('bo.json'))
     expected = {anchor_name} | {n for lvl in bo['levels'] for n in lvl}

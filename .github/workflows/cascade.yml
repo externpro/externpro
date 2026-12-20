@@ -77,6 +77,7 @@ jobs:
       anchor: ${{ steps.anchor.outputs.anchor }}
       issue: ${{ steps.issue.outputs.num }}
       repos: ${{ steps.order.outputs.repos }}
+      external: ${{ steps.order.outputs.external }}
       queued: ${{ steps.queue.outputs.queued }}
     steps:
       - name: Resolve seed
@@ -127,7 +128,7 @@ jobs:
           REPO=${REPO#github.com/}
           TAG="${{ steps.pin.outputs.tag }}"
           NAME="${{ steps.pin.outputs.name }}"
-          REL=$(gh api "repos/${REPO}/releases/tags/${TAG}" 2>/dev/null || echo '{}')
+          REL=$(gh api "repos/${REPO}/releases/tags/${TAG}")
           DRAFT=$(echo "${REL}" | jq -r '.draft // false')
           # membership test: the tagged commit's .externpro gitlink records
           # the ref the repo synced to — a commit on a cascade/<seed> branch
@@ -137,23 +138,25 @@ jobs:
           ANCHOR="${NAME}-${TAG}"
           ANCHOR_NAME="${NAME}"
           MEMBER=false
-          GITLINK=$(gh api "repos/${REPO}/contents/.externpro?ref=${TAG}" --jq '.sha // empty' 2>/dev/null || true)
+          # each lookup must fail the step on error — a failed call
+          # otherwise reads as "not a member" and spawns a spurious wave
+          GITLINK=$(gh api "repos/${REPO}/contents/.externpro?ref=${TAG}" --jq '.sha // empty')
+          [ -n "${GITLINK}" ] || { echo ".externpro gitlink empty — cannot classify membership" >&2; exit 1; }
           git fetch origin >/dev/null
-          if [ -n "${GITLINK}" ]; then
-            for B in $(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||'); do
-              # member iff the gitlink is on the branch but NOT on main —
-              # branches fork from main, so every main commit is otherwise
-              # a trivial ancestor and every release would test member
-              if git merge-base --is-ancestor "${GITLINK}" "origin/cascade/${B}" 2>/dev/null \
-                 && ! git merge-base --is-ancestor "${GITLINK}" origin/main 2>/dev/null; then
-                ANCHOR="${B}"
-                ANCHOR_NAME="${B%-xpv*}"
-                MEMBER=true
-                echo ".externpro gitlink ${GITLINK:0:12} is on cascade/${B} — anchoring as member"
-                break
-              fi
-            done
-          fi
+          BRANCHES=$(git ls-remote --heads origin 'cascade/*' | awk '{print $2}' | sed 's|refs/heads/cascade/||')
+          for B in ${BRANCHES}; do
+            # member iff the gitlink is on the branch but NOT on main —
+            # branches fork from main, so every main commit is otherwise
+            # a trivial ancestor and every release would test member
+            if git merge-base --is-ancestor "${GITLINK}" "origin/cascade/${B}" 2>/dev/null \
+               && ! git merge-base --is-ancestor "${GITLINK}" origin/main 2>/dev/null; then
+              ANCHOR="${B}"
+              ANCHOR_NAME="${B%-xpv*}"
+              MEMBER=true
+              echo ".externpro gitlink ${GITLINK:0:12} is on cascade/${B} — anchoring as member"
+              break
+            fi
+          done
           [ "${MEMBER}" = "true" ] || echo "gitlink not on any cascade/* branch — new seed '${ANCHOR}'"
           SKIP=false
           if [ "${DRAFT}" = "true" ] && [ "${MEMBER}" = "false" ]; then
@@ -169,9 +172,17 @@ jobs:
       -
         name: Compute affected set (xpcascade build-order)
         id: order
+        # catalog anchors have no seed pkg — a member report into one
+        # needs the whole-catalog order so draft-publish readiness
+        # covers every in-wave dep; named anchors resolve to a real
+        # seed node whose wavefront is what the seed dispatch shaped
         run: |
           set -euo pipefail
-          cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${{ steps.anchor.outputs.anchor_name }}" > bo.json 2>/dev/null
+          if [[ "${{ steps.anchor.outputs.anchor_name }}" == catalog-* ]]; then
+            cmake -P cmake/xpcascade.cmake -DFRESH=ON > bo.json 2>/dev/null
+          else
+            cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${{ steps.anchor.outputs.anchor_name }}" > bo.json 2>/dev/null
+          fi
           cat bo.json
           python3 scripts/cascade/order-repos.py | tee -a "$GITHUB_OUTPUT"
       -
@@ -258,7 +269,7 @@ jobs:
       -
         name: Apply pin to pros-cascade.cmake on cascade/<seed>
         id: applycascade
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
+        if: (steps.anchor.outputs.member == 'true' || steps.order.outputs.actionable != '0') && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
         run: |
           set -euo pipefail
           ANCHOR="${{ steps.anchor.outputs.anchor }}"
@@ -294,7 +305,7 @@ jobs:
           git push origin "cascade/${ANCHOR}"
       -
         name: Auto-publish dependent drafts
-        if: steps.order.outputs.actionable != '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
+        if: (steps.anchor.outputs.member == 'true' || steps.order.outputs.actionable != '0') && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false' && steps.issue.outputs.completed != 'true'
         env:
           PTOKEN: ${{ secrets.XPRO_TOKEN }}
         run: |
@@ -326,7 +337,10 @@ jobs:
       -
         name: Apply pin to pros.cmake on pin/<pkg>
         id: apply
-        if: steps.order.outputs.actionable == '0' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
+        # member reports pin to the wave anchor, never directly to
+        # pros.cmake — the member gate also keeps a failed order step
+        # (actionable='0') from shortcutting a leaf member around the wave
+        if: steps.order.outputs.actionable == '0' && steps.anchor.outputs.member != 'true' && steps.queue.outputs.queued != 'true' && steps.anchor.outputs.skip == 'false'
         run: |
           set -euo pipefail
           NAME="${{ steps.pin.outputs.name }}"
@@ -473,6 +487,14 @@ jobs:
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${URL##*/}" \
             -f status='In progress' >/dev/null \
             || echo '::warning::issue status flip failed (statuses are preview)'
+          # same dressing as coordinate/catalog-wave: milestone + board
+          NUM=${URL##*/}
+          MS=$(gh api "repos/${GITHUB_REPOSITORY}/milestones?state=open" --jq \
+            '[.[] | .title | select(test("^[0-9]+\\.[0-9]+$")) | {t: ., k: (. | split(".") | map(tonumber))}] | sort_by(.k) | .[0].t // empty')
+          if [ -n "${MS}" ]; then
+            gh issue edit "${NUM}" --milestone "${MS}" >/dev/null && echo "milestone: ${MS}"
+          fi
+          PTOKEN="${{ secrets.XPRO_TOKEN || '' }}" python3 scripts/cascade/project.py "${NUM}" "In Progress"
   wave:
     needs: [drop-anchor, coordinate]
     if: >-
@@ -497,6 +519,7 @@ jobs:
           ANCHOR: ${{ needs.coordinate.outputs.anchor || needs.drop-anchor.outputs.anchor }}
           TRACKING_ISSUE: ${{ needs.coordinate.outputs.issue || '' }}
           WAVE_REPOS: ${{ needs.coordinate.outputs.repos }}
+          WAVE_EXTERNAL: ${{ needs.coordinate.outputs.external }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           DISPATCH_WINDOW: ${{ inputs.dispatch_window }}
           DISPATCH_PACE_SECONDS: ${{ inputs.dispatch_pace_seconds }}
@@ -587,8 +610,12 @@ jobs:
             # catalog anchors have no seed pkg — fold-check expects every
             # catalog node pinned, from deps.json directly
             echo '{"levels":[]}' > bo.json
+            # the fold-PR externals checklist still needs the real order
+            cmake -P cmake/xpcascade.cmake -DFRESH=ON > bo-ext.json 2>/dev/null \
+              || echo '{}' > bo-ext.json
           else
             cmake -P cmake/xpcascade.cmake -DFRESH=ON "-DSEED=${ANCHOR_NAME}" > bo.json 2>/dev/null
+            cp bo.json bo-ext.json
           fi
           if [ "${{ steps.foldseed.outputs.mode }}" = "abort" ]; then
             # abort folds the completed prefix — keep only pins whose
@@ -598,6 +625,9 @@ jobs:
           else
             python3 scripts/cascade/fold-check.py "$ANCHOR_NAME"
           fi
+          # externals for the fold-PR checklist — after pc.txt is final,
+          # so an abort's unfinished deps land in 'still waiting'
+          python3 scripts/cascade/order-repos.py --external-md bo-ext.json pc.txt > ext-body.txt
       -
         name: Fold pros-cascade pins into pros.cmake on cascade/<seed>
         id: applyfold
@@ -636,7 +666,8 @@ jobs:
           } > commitmsg.txt
           # Tracking:, not Resolves — an auto-closed issue would slip past
           # the folded job's close+Status update
-          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          # --state all: a manually-closed (cancelled) issue still folds
+          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           [ -z "${NUM}" ] || echo "- Tracking: https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}" >> commitmsg.txt
           git commit -F commitmsg.txt
           git push origin "cascade/${SEED}"
@@ -648,7 +679,8 @@ jobs:
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
           MODE="${{ steps.foldseed.outputs.mode }}"
-          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
+          # --state all: a manually-closed (cancelled) issue still folds
+          NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           ISSUETXT="its tracking issue"
           [ -z "${NUM}" ] || ISSUETXT="its tracking issue https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}"
           if [ "${MODE}" = "abort" ]; then
@@ -668,6 +700,13 @@ jobs:
 
           Merging deletes \`cascade/${SEED}\` (branch name only — history is on main), closes ${ISSUETXT}, and re-dispatches any queued seeds."
           fi
+          # the tracking issue's externals comment closes with the wave —
+          # the fold PR is where the post-merge checklist needs to live
+          if [ -s ext-body.txt ]; then
+            BODY="${BODY}
+
+          $(cat ext-body.txt)"
+          fi
           PR=$(gh pr list --head "cascade/${SEED}" --state open --json url --jq '.[0].url // empty')
           if [ -z "${PR}" ]; then
             PR=$(gh pr create --base main --head "cascade/${SEED}" --title "${TITLE}" --body "${BODY}")
@@ -676,6 +715,11 @@ jobs:
             echo "updated existing PR: ${PR}"
           fi
           gh pr edit "${PR}" --add-label cascade >/dev/null 2>&1 || true
+          # the wave's closing comment names what's next — drop the
+          # actual link once the PR exists (the issue may already be
+          # closed; comments still post)
+          [ -z "${NUM}" ] || gh issue comment "${NUM}" -R "${GITHUB_REPOSITORY}" \
+            --body "fold PR: ${PR}" || true
           AMVAR=$(gh variable get AUTO_MERGE 2>/dev/null || echo false)
           if [ "${{ inputs.auto_merge || false }}" = "true" ] || [ "${AMVAR}" = "true" ]; then
             # merge under the PAT, not GITHUB_TOKEN — an actions-actor merge
@@ -761,7 +805,10 @@ jobs:
               --search "\"cascade: ${NAME}-\" in:title" --json number --jq '.[0].number // empty')
             MSG="pinned to main via ${PR_URL} — \`${HEAD_REF}\` deleted"
           else
-            NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state open --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
+            # --state all: the issue may already be closed (a manual
+            # close still folds) — NUM still needed for the Status→Done
+            # flip + audit comment
+            NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
             if [[ "${PR_TITLE}" == abort* ]]; then
               MSG="aborted — completed prefix folded to main via ${PR_URL} — \`${HEAD_REF}\` deleted; unfinished edges surface as depsMismatchCount on main"
             else
