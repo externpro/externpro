@@ -886,7 +886,10 @@ def main():
         # (schedule) runs and named/all seeds just advance existing ones;
         # an idle schedule tick exits quietly, an explicit seed is a failure
         print('no open wave tracking issue — nothing to advance')
-        sys.exit(1 if SEED else 0)
+        # a member report for a completed wave is benign — coordinate
+        # already declined to resurrect it (empty tracking issue);
+        # only a report claiming a live issue is a failure
+        sys.exit(1 if os.environ.get('TRACKING_ISSUE') else 0)
     global RELEASE_TAG
     # discovery runs infer the mode from the issue adopted
     RELEASE_TAG = RELEASE_TAG or used_prefix.startswith('cascade:') \
@@ -1197,7 +1200,12 @@ def main():
     # done-state is synced under release_tag=false, released under
     # release_tag=true — a wave whose rows all reached it is complete
     done = 'released' if RELEASE_TAG else 'synced'
-    complete = bool(rows) and all(r['state'] == done for r in rows)
+    # a tag wave isn't complete until releases are pinned too — the pin
+    # can lag the release (its report lands moments after this pass's
+    # anchor fetch); closing early strands the fold, which requires pins
+    complete = bool(rows) and all(
+        r['state'] == done and (not RELEASE_TAG or r['pkg'] in pins)
+        for r in rows)
 
     # tracking issue: reuse the open wave issue, else create (unless
     # there's nothing left to track)
@@ -1289,8 +1297,11 @@ def main():
     # a complete wave closes its tracking issue — the final table was
     # PATCHed above; tag waves dispatched their fold PR just now
     if complete:
-        gh(['issue', 'comment', num, '-R', REPO, '--body',
-            f'wave complete — all {len(rows)} members {done}'], token=PT)
+        body = f'wave complete — all {len(rows)} members {done}'
+        if RELEASE_TAG and anchor:
+            body += (f' — next: the fold PR on `cascade/{anchor}` '
+                     'merges the pins into pros.cmake')
+        gh(['issue', 'comment', num, '-R', REPO, '--body', body], token=PT)
         _, rc = gh(['issue', 'close', num, '-R', REPO], token=PT)
         print('wave complete — ' +
               (f'closed tracking issue {url}' if rc == 0 else
