@@ -165,8 +165,8 @@ set(xp_patch REPO github.com/externpro/patch TAG xpv2.7.6.8
   MANIFEST_HASH SHA256=7b4f9639b60101938b8f87eafc26757698aba838c74832bd83fcc357a46aa0ca
   )
 set(ap_Patch patch)
-set(xp_protobuf REPO github.com/externpro/protobuf TAG xpv3.14.0.7
-  MANIFEST_HASH SHA256=22ea54007f0b5e141888d247ea37a7cfdef02a6a47bbfab110cb70c7a8b34277
+set(xp_protobuf REPO github.com/externpro/protobuf TAG xpv3.14.0.8
+  MANIFEST_HASH SHA256=10cf9e39cbef71ef58594163775a3420bcb5b6fb6d12efa3e69c72f6478a50ca
   )
 set(ap_Protobuf protobuf)
 set(xp_rapidjson REPO github.com/externpro/rapidjson TAG xpv1.1.0-763.7
