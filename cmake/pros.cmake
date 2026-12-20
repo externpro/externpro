@@ -201,8 +201,8 @@ set(ap_wxwidgets wxWidgets)
 set(xp_wxInclude REPO github.com/externpro/wxInclude TAG xpv1.2.6
   MANIFEST_HASH SHA256=0420a0b66b531ee08e118c04ab264e1a3d5315f4a88bcf8a439de397ac02296f
   )
-set(xp_wxTetris REPO github.com/smanders/wxTetris TAG xpv1.3.3
-  MANIFEST_HASH SHA256=5c432a07559cf8390c95eb6502daecbd9c35fc9238ed9697bbc596aa85f3d1fd
+set(xp_wxTetris REPO github.com/smanders/wxTetris TAG xpv1.3.4
+  MANIFEST_HASH SHA256=97f43064341d8222018acdd9bea359eec7c088602655420b23d07aae015812a7
   )
 set(xp_wxx REPO github.com/externpro/wxx TAG xpv26.05
   MANIFEST_HASH SHA256=ffab6fa7d535a5ec4d8335136ff5120915935f5b120092ba38f166e4415ad5d9
