@@ -666,7 +666,7 @@ jobs:
           } > commitmsg.txt
           # Tracking:, not Resolves — an auto-closed issue would slip past
           # the folded job's close+Status update
-          # --state all: a completed wave's issue is already closed here
+          # --state all: a manually-closed (cancelled) issue still folds
           NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           [ -z "${NUM}" ] || echo "- Tracking: https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}" >> commitmsg.txt
           git commit -F commitmsg.txt
@@ -679,7 +679,7 @@ jobs:
           set -euo pipefail
           SEED="${{ steps.foldseed.outputs.seed }}"
           MODE="${{ steps.foldseed.outputs.mode }}"
-          # --state all: a completed wave's issue is already closed here
+          # --state all: a manually-closed (cancelled) issue still folds
           NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${SEED}\" in:title" --json number --jq '.[0].number // empty')
           ISSUETXT="its tracking issue"
           [ -z "${NUM}" ] || ISSUETXT="its tracking issue https://github.com/${GITHUB_REPOSITORY}/issues/${NUM}"
@@ -805,8 +805,9 @@ jobs:
               --search "\"cascade: ${NAME}-\" in:title" --json number --jq '.[0].number // empty')
             MSG="pinned to main via ${PR_URL} — \`${HEAD_REF}\` deleted"
           else
-            # --state all: a completed wave's issue is already closed —
-            # NUM still needed for the Status→Done flip + audit comment
+            # --state all: the issue may already be closed (a manual
+            # close still folds) — NUM still needed for the Status→Done
+            # flip + audit comment
             NUM=$(gh issue list -R "${GITHUB_REPOSITORY}" --state all --search "\"cascade: ${NAME}\" in:title" --json number --jq '.[0].number // empty')
             if [[ "${PR_TITLE}" == abort* ]]; then
               MSG="aborted — completed prefix folded to main via ${PR_URL} — \`${HEAD_REF}\` deleted; unfinished edges surface as depsMismatchCount on main"

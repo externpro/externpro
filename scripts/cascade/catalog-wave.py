@@ -1294,19 +1294,33 @@ def main():
                   f'fold for cascade/{anchor}'
                   + (f' — {err.splitlines()[0]}' if err else ''), flush=True)
 
-    # a complete wave closes its tracking issue — the final table was
-    # PATCHed above; tag waves dispatched their fold PR just now
+    # a complete wave posts its terminal comment once — the marker
+    # dedupes repeat passes while the fold is pending. tag waves stay
+    # OPEN until the fold merges — the folded job closes them with the
+    # 'folded to main' audit comment; closing at completion would
+    # strand a stalled fold with no open tracking surface. syncs waves
+    # have no fold — for them the close is terminal
     if complete:
         body = f'wave complete — all {len(rows)} members {done}'
         if RELEASE_TAG and anchor:
             body += (f' — next: the fold PR on `cascade/{anchor}` '
-                     'merges the pins into pros.cmake')
-        gh(['issue', 'comment', num, '-R', REPO, '--body', body], token=PT)
-        _, rc = gh(['issue', 'close', num, '-R', REPO], token=PT)
-        print('wave complete — ' +
-              (f'closed tracking issue {url}' if rc == 0 else
-               f'FAILED to close {url} (PTOKEN lacks issues scope?)'),
-              flush=True)
+                     'merges the pins into pros.cmake; its merge '
+                     'closes this issue')
+        posted = any('<!-- wave-complete -->' in (c.get('body') or '')
+                     for c in (ghj(['api', f'repos/{REPO}/issues/{num}'
+                                    '/comments?per_page=100'], token=PT) or []))
+        if not posted:
+            gh(['issue', 'comment', num, '-R', REPO, '--body',
+                f'<!-- wave-complete -->\n{body}'], token=PT)
+        if RELEASE_TAG and anchor:
+            print(f'wave complete — fold pending on cascade/{anchor}; '
+                  'issue closes at merge', flush=True)
+        else:
+            _, rc = gh(['issue', 'close', num, '-R', REPO], token=PT)
+            print('wave complete — ' +
+                  (f'closed tracking issue {url}' if rc == 0 else
+                   f'FAILED to close {url} (PTOKEN lacks issues scope?)'),
+                  flush=True)
 
     # wave self-chain: the workflow re-dispatches itself while the wave
     # can still move (this pass acted, or live rows remain); a parked
