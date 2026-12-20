@@ -180,3 +180,6 @@ set(xp_cppzmq REPO github.com/externpro/cppzmq TAG xpv4.11.0.3
 set(xp_libgit2 REPO github.com/externpro/libgit2 TAG xpv1.3.0.6
   MANIFEST_HASH SHA256=7db452c42bd865b4c2b9a63e4d562d071bb30332c98ef25d200992ed33a18e42
   )
+set(xp_spatialite-tools REPO github.com/externpro/spatialite-tools TAG xpv5.1.0.9
+  MANIFEST_HASH SHA256=c10cfcb71b49099f1257ab082306b266559ccf1bed0e4281ddbd8b28c13a3aae
+  )
