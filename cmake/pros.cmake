@@ -46,8 +46,8 @@ set(xp_fecpp REPO github.com/externpro/fecpp TAG xpv0.10.3
 set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv4.3.1.7
   MANIFEST_HASH SHA256=9cf26205454de2669476c9204541226f6ea145840b15e62033b3c84fc16518d8
   )
-set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv4.3.1.7
-  MANIFEST_HASH SHA256=9cf26205454de2669476c9204541226f6ea145840b15e62033b3c84fc16518d8
+set(xp_FFmpeg REPO github.com/externpro/FFmpeg TAG xpv2.6.2.6
+  MANIFEST_HASH SHA256=c2c9fcc347d2377b776b5bdeb83550be81cede3f4da15383240acfdaaad17a1b
   )
 set(xp_flatbuffers REPO github.com/externpro/flatbuffers TAG xpv25.2.10.8
   MANIFEST_HASH SHA256=24cbdcd2b1bd3b15ffc798412e451ff3a365e71540f382d5e0c6e33fc2885345
