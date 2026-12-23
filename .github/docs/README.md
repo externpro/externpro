@@ -54,7 +54,7 @@ See:
 - `XPRO_TOKEN`
   - Used by caller workflow templates as `secrets.XPRO_TOKEN`, passed through to reusable workflows as `automation_token`.
   - Required for `xpsync` when workflow changes are needed.
-  - Recommended for `xptag` when tag pushes must trigger downstream workflows.
+  - Recommended for `xpgate` when tag pushes must trigger downstream workflows.
   - Optional for `xprelease`: its `cascade-seed` job reports each published release to the cascade coordinator (skipped when unset).
   - Required on the coordinator repo for cascades: tracking-issue create/edit/close with labels/milestones/status, org-project board updates, and merges made under the personal access token (PAT) — `github.token` merges emit no events, so downstream workflows would never fire.
   - Setup details: see [Secrets and tokens](secrets-and-tokens.md).
@@ -67,7 +67,7 @@ See:
 ## Documentation index
 
 - [Caller workflows](caller-workflows.md)
-  - `xpsync`, `xpbuild`, `xpbuildstatus`, `xptag`, `xprelease` (what triggers them and what they call)
+  - `xpsync`, `xpbuild`, `xpgate`, `xprelease` (what triggers them and what they call)
 - [Reusable workflows](reusable-workflows.md)
   - `sync-externpro`, `build-*`, `tag-release`, `release-from-build`, plus coordinator-side `cascade`, `tokencheck`
 - [Release flow](release-flow.md)

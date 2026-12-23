@@ -29,6 +29,13 @@ You can verify attestations using the GitHub CLI:
 gh attestation verify --repo <owner>/<repo> --signer-repo externpro/externpro <artifact-filename>
 ```
 
+## Pin discipline for referenced machinery
+
+Caller workflows reference externpro machinery by git ref, and the ref choice follows the trust boundary:
+
+- **Release path → pinned tag.** `build-*`, `release-from-build`, `tag-release`, and the `tag-resolve` action are referenced at a release tag (`@<tag>`): they produce or gate attested artifacts and must be reproducible. Member templates pick up new pinned refs on the repin (tag) commit.
+- **Pre-build convenience → `@main`.** `sync-externpro` and the `build-report`/`build-retry`/`sync-hook`/dispatch actions take latest — a broken status post or a re-queue helper is an availability problem you want to fix instantly, not via an externpro release. `xpbuild-status` sits outside the attested path by design: a dishonest green check can permit a bad merge but cannot mint a release — `tag-resolve` (pinned) re-verifies the head sha's real check-runs before a tag is created.
+
 ## SBOM
 
 SBOM generation is currently implemented for:

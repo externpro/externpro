@@ -47,17 +47,17 @@ Each wave opens one tracking issue on the coordinator repo (`sync wave: catalog-
 
 A sync PR carrying the `release:tag` label drives the full per-repo pipeline on merge:
 
-1. `xpTag` resolves the merged labeled PR (head checks must be green) and pushes an `xpv*` tag at the merge commit.
+1. `xpGate` resolves the merged labeled PR (head checks must be green) and pushes an `xpv*` tag at the merge commit.
 2. The tag push runs `xpBuild` for the tag.
 3. `xprelease` (`dispatch-at-tag` + `release-from-build`) publishes the release from the tag build's artifacts.
 4. The new `cascade-seed` job reports the release to the coordinator, which marks the row `released` and unblocks dependents.
-5. Post-merge, `xpbuild-status` protection is asserted on `xpro` (the stable check-run posted by `xpbuildstatus.yml`).
+5. Post-merge, `xpbuild-status` protection is asserted on `xpro` (the stable check-run posted by `xpgate.yml`).
 
 Under `seed=all`/named seeds the wave additionally requires the member's pin on `cascade/<anchor>` before dependents dispatch.
 
 ## Self-healing
 
-- **macOS capacity cancels**: GitHub kills hosted-runner jobs it can't acquire — `xpbuildstatus.yml`'s `retry` job re-queues recent runs whose only non-green jobs are cancelled macOS jobs (real failures and user cancels are left alone). The wave driver independently re-queues the same condition while a wave is watching.
+- **macOS capacity cancels**: GitHub kills hosted-runner jobs it can't acquire — `xpgate.yml`'s `retry` job re-queues recent runs whose only non-green jobs are cancelled macOS jobs (real failures and user cancels are left alone). The wave driver independently re-queues the same condition while a wave is watching.
 - **Stale/conflicting PRs**: closed and re-dispatched under a fresh branch.
 - **Disabled Actions**: Actions can be off on a member repo with no audit-log event — a dispatch that fails with "Actions has been disabled" gets the repo re-enabled (`XPRO_TOKEN`'s Administration scope) and retried once.
 - **Failed tag builds**: a tag build that completes `failure` can never release — the wave driver re-runs its failed jobs once (this heals cancel-propagation scars: a cancelled macOS leg stamps `needs`-dependent jobs failed without running them), then parks the row `blocked` if it fails again.
@@ -70,5 +70,5 @@ Under `seed=all`/named seeds the wave additionally requires the member's pin on 
 - [`.github/workflows/cascade.yml`](../workflows/cascade.yml) — coordinator (seed resolution, anchor, issue, dispatch)
 - [`scripts/cascade/`](../../scripts/cascade/) — the wavefront driver and its helpers
 - [`.github/wf-templates/xpsync.yml`](../wf-templates/xpsync.yml) — member-side sync (`release_tag` input)
-- [`.github/wf-templates/xpbuildstatus.yml`](../wf-templates/xpbuildstatus.yml) — `xpbuild-status` check + `retry` self-heal
+- [`.github/wf-templates/xpgate.yml`](../wf-templates/xpgate.yml) — `xpbuild-status` check + `retry` self-heal + `release:tag` gate
 - [`.github/wf-templates/xprelease.yml`](../wf-templates/xprelease.yml) — release dispatch + `cascade-seed` reporter

@@ -6,11 +6,11 @@ This page documents the default externpro release flow when using the `xp*.yml` 
 
 1. A pull request is opened against `xpro`.
 2. `xpBuild` runs on the pull request (PR) (Linux/macOS/Windows).
-3. If a maintainer adds the `release:tag` label and merges the PR, `xpTag` tags the merge commit.
+3. If a maintainer adds the `release:tag` label and merges the PR, `xpGate` tags the merge commit.
 4. The tag push triggers `xpBuild` again for the tag.
 5. After the tagged `xpBuild` completes successfully, `xpRelease` creates a GitHub Release from those artifacts.
 
-## `xpTag` -> `tag-release.yml`
+## `xpGate` -> `tag-release.yml`
 
 - **Trigger**
   - `pull_request` `closed`
@@ -18,7 +18,7 @@ This page documents the default externpro release flow when using the `xp*.yml` 
   - PR merged into `xpro`
   - PR has label `release:tag`
 - **What happens**
-  - `xpTag` calls `tag-release.yml`.
+  - `xpGate` calls `tag-release.yml`.
   - `tag-release.yml` reads `.github/release-tag.json` in the merge commit.
   - If the intent file is missing or invalid, the workflow comments on the PR with instructions and fails.
   - Otherwise it creates an **annotated tag** (prefer `xpv*`) at the merge commit and pushes it.

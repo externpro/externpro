@@ -25,7 +25,7 @@ Relevant docs:
 
 ```text
 pull request (PR) -> xpBuild
-merge + label release:tag -> xpTag -> tag push -> xpBuild (tag)
+merge + label release:tag -> xpGate -> tag push -> xpBuild (tag)
 xpRelease (on successful tag build) -> GitHub Release + assets + attestations
 ```
 

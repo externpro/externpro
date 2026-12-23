@@ -90,6 +90,19 @@ permissions:
   attestations: write
 ```
 
+## Composite actions
+
+Composite actions live in `.github/actions/` and are called from caller workflows via `uses: externpro/externpro/.github/actions/<name>@<ref>`. They carry decision logic inside jobs the caller still gates — the caller keeps the job shell (runner, `if:`, permissions, outputs plumbing) while the action holds the implementation. This is the second delegation mechanism alongside reusable workflows: `uses:` workflow calls for flows externpro owns end-to-end, composite actions for logic inside caller-gated jobs.
+
+- **`sync-hook`** — resume-or-reset the `xpsync` accumulation branch, run the member's `.github/xpsync-hook.sh` if present, force-push `xpsync`, output `work`
+- **`tag-resolve`** — map `pull_request closed`/`workflow_run` events to candidate PRs and decide whether a merged `release:tag` PR's head checks are green
+- **`build-report`** — compute the completed `xpBuild` attempt's verdict and post the `xpbuild-status` check-run
+- **`build-retry`** — detect capacity-cancelled macOS jobs and re-queue under guards
+- **`cascade-seed-dispatch`** — report a published release to the cascade coordinator
+- **`release-dispatch-at-tag`** — re-dispatch `xprelease.yml` on the tag ref with the run URL
+
+See [Caller workflows](caller-workflows.md) for the `xp*.yml` jobs that call them, and [Supply chain](supply-chain.md) for the `@main` vs pinned-tag convention.
+
 ## Coordinator workflows
 
 These run only on `externpro/externpro` itself — not reusable, not vendored to member repos.

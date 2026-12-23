@@ -2,7 +2,7 @@
 
 The caller workflows live in the *project* repository under `.github/workflows/` and typically come from templates in `externpro/externpro` under `.github/wf-templates/`.
 
-They provide stable entrypoints for common operations while delegating the actual implementation to reusable workflows hosted in `externpro/externpro`.
+They provide stable entrypoints for common operations while delegating the actual implementation to reusable workflows and composite actions hosted in `externpro/externpro`. A synced template contains only triggers, permissions, and `uses:`/`with:`/`env:` wiring — no `run:` blocks; all decision logic lives externpro-side.
 
 ## Templates
 
@@ -10,8 +10,7 @@ Copy these templates into the project repo:
 
 - [`xpsync.yml`](../wf-templates/xpsync.yml)
 - [`xpbuild.yml`](../wf-templates/xpbuild.yml)
-- [`xpbuildstatus.yml`](../wf-templates/xpbuildstatus.yml)
-- [`xptag.yml`](../wf-templates/xptag.yml)
+- [`xpgate.yml`](../wf-templates/xpgate.yml)
 - [`xprelease.yml`](../wf-templates/xprelease.yml)
 
 ## `xpSync` (`xpsync.yml`)
@@ -22,6 +21,7 @@ Copy these templates into the project repo:
   - nightly `schedule` — runs the repo's optional `.github/xpsync-hook.sh` and proceeds to a full sync only when the hook reports work; push and dispatch always sync
 - **Calls**
   - [`sync-externpro.yml`](../workflows/sync-externpro.yml)
+  - composite action [`sync-hook`](../actions/) (the `hook` job — the member's `.github/xpsync-hook.sh` stays member-owned)
 - **Purpose**
   - Handles both initial externpro setup and ongoing updates
 - **When to use**
@@ -92,30 +92,26 @@ For the repo wiring and CMake integration checklist, see [How-to: adopt externpr
 - **Purpose**
   - run the standard build matrix and produce artifacts for release/tag builds
 
-## `xpBuildStatus` (`xpbuildstatus.yml`)
-
-- **Trigger**
-  - `workflow_run` after `xpBuild` completes
-- **Behavior**
-  - `report`: posts one stable `xpbuild-status` check-run on the run's head sha — green iff every job succeeded or was skipped. Branch protection can require it fleet-wide regardless of per-repo platform subsets.
-  - `retry`: re-queues the run (`gh run rerun --failed`) when its only non-green jobs are macOS jobs cancelled by hosted-runner capacity. Skips user cancels, runs with real failures, and runs older than `MAX_AGE_H`.
-
-## `xpTag` (`xptag.yml`)
+## `xpGate` (`xpgate.yml`)
 
 - **Triggers (default template)**
   - pull request `closed`
-  - `workflow_run` after `xpBuild` completes — retries the same decision for a PR merged before its checks finished
-- **Condition**
-  - PR merged into `xpro`, labeled `release:tag`, and head checks complete and green (otherwise it comments `release:tag skipped` on the PR and no tag is created)
+  - `workflow_run` after `xpBuild` completes
+- **Jobs**
+  - `report` (workflow_run only): posts one stable `xpbuild-status` check-run on the run's head sha — green iff every job in the completed attempt succeeded or was skipped. Branch protection can require it fleet-wide regardless of per-repo platform subsets.
+  - `retry` (workflow_run with a non-`success` conclusion): re-queues the run (`gh run rerun --failed`) when its only non-green jobs are macOS jobs cancelled by hosted-runner capacity. Skips user cancels, runs with real failures, and runs older than `MAX_AGE_H`.
+  - `resolve` (merged `release:tag` PR, or a successful PR-triggered `xpBuild` completion — the deferred path for a PR merged before its checks finished): decides whether the PR's head checks are complete and green
+  - `tag`: calls [`tag-release.yml`](../workflows/tag-release.yml) when `resolve` says go — creates and pushes the tag from `.github/release-tag.json`; comments `release:tag skipped` on the PR when checks failed
 - **Calls**
   - [`tag-release.yml`](../workflows/tag-release.yml)
+  - composite actions [`build-report`, `build-retry`, `tag-resolve`](../actions/) — the decision logic lives there, not in the template
 - **Purpose**
-  - on merge, create and push a signed/annotated tag based on `.github/release-tag.json`
+  - the green-verdict machinery around PR merges: report the merge-gate check, heal capacity-cancelled builds, mint the release tag only on green
 
 ## `xpRelease` (`xprelease.yml`)
 
 - **Triggers (default template)**
-  - `workflow_run` after `xpBuild` completes
+  - `workflow_run` after `xpBuild` completes, filtered to `xpv*` branches — fires only for tag builds (PR/push builds don't create a run)
   - `release` `published`
   - manual `workflow_dispatch` with a `workflow_run_url`
 - **Behavior**
@@ -123,5 +119,6 @@ For the repo wiring and CMake integration checklist, see [How-to: adopt externpr
   - `cascade-seed`: reports every published release to the externpro cascade coordinator (no-op when `secrets.XPRO_TOKEN` is unset)
 - **Calls**
   - [`release-from-build.yml`](../workflows/release-from-build.yml)
+  - composite actions [`cascade-seed-dispatch`, `release-dispatch-at-tag`](../actions/)
 - **Purpose**
   - create a GitHub Release from a build run's artifacts (and attach provenance); report releases to the [cascade coordinator](cascade.md)
