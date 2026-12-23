@@ -1,0 +1,68 @@
+name: Post build-status check
+description: Post one stable xpbuild-status check-run for a completed xpBuild run (green iff every job succeeded or was skipped).
+inputs:
+  run_id:
+    description: ID of the completed workflow run
+    required: true
+  sha:
+    description: Head sha to stamp the check-run on
+    required: true
+  run_url:
+    description: URL of the completed run (details_url on the check)
+    required: true
+  attempt:
+    description: Run attempt number that just completed
+    required: true
+runs:
+  using: composite
+  steps:
+    -
+      name: Post xpbuild-status check for the completed run
+      shell: bash
+      env:
+        RUN_ID: ${{ inputs.run_id }}
+        SHA: ${{ inputs.sha }}
+        RUN_URL: ${{ inputs.run_url }}
+        ATTEMPT: ${{ inputs.attempt }}
+      run: |
+        set -euo pipefail
+        # a transient 5xx must not sink the verdict — a dead report
+        # job leaves whatever check was last stamped on the head (or
+        # none) blocking merges on the required context
+        api() {
+          local n
+          for n in 1 2 3 4; do
+            gh api "$@" && return 0
+            sleep $(( n * 5 ))
+          done
+          return 1
+        }
+        # required checks name contexts — xpBuild's matrix job names churn
+        # with compiler-image bumps and platform sets differ per repo, so
+        # this posts one stable 'xpbuild-status' check that branch
+        # protection can require fleet-wide: green iff every job in the
+        # completed xpBuild run succeeded or was skipped. a previously
+        # posted xpbuild-status check-run shows up in the run's jobs
+        # listing — exclude it or one failure post could never recover
+        # verdict only for the latest attempt: a re-queue (our retry job,
+        # or a manual rerun) makes this run's job listing transiently
+        # show the last attempt's conclusions — posting then lies both
+        # ways (green on a re-queued run, red on a healed one). the
+        # newest attempt's own completion posts the real verdict
+        CUR=$(api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq '.run_attempt')
+        if [ "${CUR}" -gt "${ATTEMPT}" ]; then
+          echo "attempt ${CUR} already in flight — verdict deferred to its completion"
+          exit 0
+        fi
+        # read the completed ATTEMPT's own jobs — during a re-queue
+        # transition the run-level jobs endpoint can transiently
+        # return an empty or stale set; attempts/{n}/jobs is immutable
+        BAD=$(api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100" \
+          --jq '[.jobs[] | select(.name != "xpbuild-status" and .conclusion != "success" and .conclusion != "skipped")] | length')
+        CONCL=success
+        [ "${BAD}" -eq 0 ] || CONCL=failure
+        api "repos/${GITHUB_REPOSITORY}/check-runs" -X POST \
+          -f name=xpbuild-status -f head_sha="${SHA}" \
+          -f status=completed -f conclusion="${CONCL}" \
+          -f details_url="${RUN_URL}" --silent
+        echo "xpbuild-status=${CONCL} (${BAD} non-green jobs) on ${SHA}"

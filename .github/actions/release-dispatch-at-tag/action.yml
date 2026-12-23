@@ -1,0 +1,23 @@
+name: Dispatch xpRelease at tag
+description: Re-dispatch xprelease.yml on the tag ref with the completed run's URL.
+inputs:
+  tag_ref:
+    description: tag/branch name the completed run built (the ref to dispatch on)
+    required: true
+  run_url:
+    description: URL of the completed workflow run (artifacts source)
+    required: true
+runs:
+  using: composite
+  steps:
+    -
+      name: Dispatch xpRelease at tag
+      shell: bash
+      env:
+        TAG_REF: ${{ inputs.tag_ref }}
+        RUN_URL: ${{ inputs.run_url }}
+      run: |
+        set -euo pipefail
+        gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/xprelease.yml/dispatches" \
+          -f ref="${TAG_REF}" \
+          -f "inputs[workflow_run_url]=${RUN_URL}"

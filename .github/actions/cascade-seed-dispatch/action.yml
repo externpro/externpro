@@ -1,0 +1,32 @@
+name: Dispatch cascade-seed to externpro
+description: Report a published release to the externpro cascade coordinator.
+inputs:
+  token:
+    description: XPRO_TOKEN — the coordinator dispatch needs PAT auth; empty skips with a warning
+    required: false
+    default: ''
+  node:
+    description: catalog node name (the repository name)
+    required: true
+  tag:
+    description: released tag name
+    required: true
+runs:
+  using: composite
+  steps:
+    -
+      name: Dispatch cascade-seed to externpro
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        NODE: ${{ inputs.node }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        if [ -z "${GH_TOKEN:-}" ]; then
+          echo "::warning::secrets.XPRO_TOKEN not set — release ${TAG} not reported to the cascade coordinator"
+          exit 0
+        fi
+        gh api repos/externpro/externpro/dispatches \
+          -f event_type=cascade-seed \
+          -f "client_payload[node]=${NODE}" \
+          -f "client_payload[tag]=${TAG}"
