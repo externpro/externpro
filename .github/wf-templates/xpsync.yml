@@ -33,6 +33,7 @@ jobs:
       contents: write
     outputs:
       work: ${{ steps.gate.outputs.work }}
+      pr_labels: ${{ steps.gate.outputs.pr_labels }}
     runs-on: ubuntu-latest
     steps:
       -
@@ -50,3 +51,4 @@ jobs:
     with:
       target_ref: ${{ inputs.target_ref || 'main' }}
       release_tag: ${{ inputs.release_tag || false }}
+      pr_labels: ${{ needs.hook.outputs.pr_labels }}

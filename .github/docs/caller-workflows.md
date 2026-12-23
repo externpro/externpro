@@ -21,7 +21,7 @@ Copy these templates into the project repo:
   - nightly `schedule` — runs the repo's optional `.github/xpsync-hook.sh` and proceeds to a full sync only when the hook reports work; push and dispatch always sync
 - **Calls**
   - [`sync-externpro.yml`](../workflows/sync-externpro.yml)
-  - composite action [`sync-hook`](../actions/) (the `hook` job — the member's `.github/xpsync-hook.sh` stays member-owned)
+  - composite action [`sync-hook`](../actions/) (the `hook` job — the member's `.github/xpsync-hook.sh` stays member-owned; a hook may write `pr_labels=<labels>` to `$GITHUB_OUTPUT` to request space-separated labels, e.g. `release:tag`, on the sync PR)
 - **Purpose**
   - Handles both initial externpro setup and ongoing updates
 - **When to use**

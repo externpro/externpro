@@ -19,6 +19,11 @@ on:
         required: false
         type: boolean
         default: false
+      pr_labels:
+        description: 'Space-separated extra labels to apply to the sync PR (e.g. emitted by the member xpsync hook)'
+        required: false
+        type: string
+        default: ''
     secrets:
       automation_token:
         description: 'Optional token used for automation (push/PR/labels; may need workflow permission when updating workflows). If not set, uses GITHUB_TOKEN.'
@@ -670,6 +675,9 @@ jobs:
           if [ "${{ inputs.release_tag }}" = "true" ]; then
             "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "release:tag" >/dev/null 2>&1 || echo "Label 'release:tag' not found; skipping"
           fi
+          for lbl in ${{ inputs.pr_labels }}; do
+            "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "$lbl" >/dev/null 2>&1 || echo "Label '$lbl' not found; skipping"
+          done
           if [[ "${{ inputs.target_ref }}" == cascade/* ]]; then
             "${GH_RETRY[@]}" gh pr edit "$PR_URL" --add-label "cascade" >/dev/null 2>&1 || echo "Label 'cascade' not found; skipping"
           fi

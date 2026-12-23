@@ -4,6 +4,9 @@ outputs:
   work:
     description: "'true' when the xpsync branch is ahead of the default branch and not already covered by an open xpsync-* PR"
     value: ${{ steps.gate.outputs.work }}
+  pr_labels:
+    description: "Space-separated labels the member hook requests on the sync PR (.github/xpsync-hook.sh writes pr_labels=... to $GITHUB_OUTPUT)"
+    value: ${{ steps.gate.outputs.pr_labels }}
 runs:
   using: composite
   steps:
