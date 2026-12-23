@@ -19,3 +19,14 @@
 - The maintainer reviews all changes and makes every commit/push themselves — don't run `git add`, `git commit`, or `git push` on their behalf; draft the commit message instead.
 - Commit message style: one-line subject ≤ ~60 chars (never wrapped), blank line, body wrapped ~72 cols. Trailer: `issue https://github.com/externpro/externpro/issues/<n>` when relevant.
 - No design-doc Q-references (Q17/§N-style) in code comments, issue/PR text, or commits — describe the concept in words.
+
+## Tracking
+
+- **xpsync schedule is a work-detector, not a fleet sync** — the `sync` job gates on `event_name != 'schedule' || hook.outputs.work == 'true'`, so the nightly cron only reaches `sync-externpro` when the hook produced commits (or a residual `xpsync` delta exists). Hook-less repos get **no** template updates from the schedule — propagation is `workflow_dispatch`-driven (a `seed=syncs` wave or `gh workflow run xpsync.yml`), and sync PRs land on the default branch only when merged.
+- **cmake-script-found packages** (observed on Darwin; `xpFindPkg` falls back to the `-config.cmake` route when no `share/cps/*.cps` exists):
+  - **Threads, OpenGL** — interface wrappers around CMake Find modules. CPS-able via the libiconv pattern: `xpPrebuiltComponent(<n> TYPE interface REQUIRES <ns>::<target>)` emits a hand-written `.cps` (no export set needed) and the `-usext.cmake` hook's `find_package()` supplies the real target post-import. libiconv is the working example.
+  - **azmq** — `NO_EXPORT` is required: `install(PACKAGE_INFO)` rejects link deps on `Boost::*` targets ("does not belong to the package's canonical namespace" — `Boost::container` maps to package `boost_container`, canonical `boost_container::`). Transitive blocker: needs boost shipping CPS with canonical/aliased target names first (azmq commit [`c8e52d2`](https://github.com/externpro/azmq/commit/c8e52d2) documents the error).
+  - **geos** — `NO_EXPORT` is required: `install(PACKAGE_INFO)` rejects generator expressions in exported `INTERFACE_*` props (`geos_cxx_flags` has `$<...>` in `INTERFACE_COMPILE_DEFINITIONS`/`_OPTIONS`). Fixable in geos's own cmake — restructure the genexes to configure-time literals or a non-exported target — then drop `NO_EXPORT` (geos commit [`be87c6775`](https://github.com/externpro/geos/commit/be87c6775) documents the error).
+  - **FFmpeg, boost, wxWidgets** — native build systems (configure/make, b2) under cmake wrapping; no export set to describe. Expected cmake-script for now.
+  - **nasm, nvJPEG2000** — platform-scoped, not CPS-less: no Darwin artifacts (nasm is Windows-only; nvJPEG2000 is Windows+Linux). Should resolve via CPS on supported platforms.
+  (as of Dec 2026, post-catalog-wave)
