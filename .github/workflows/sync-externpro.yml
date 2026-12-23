@@ -291,7 +291,7 @@ jobs:
         run: |
           set -euo pipefail
           # protection rides propagation — protect-xpro applies only when
-          # xpbuildstatus.yml is on xpro, so merged syncs assert it and
+          # xpgate.yml is on xpro, so merged syncs assert it and
           # every later sync re-asserts it (drift self-heals)
           [ -n "${GH_TOKEN}" ] || { echo "::warning::automation_token unset — cannot set branch protection"; exit 0; }
           python3 "${{ steps.migrate.outputs.submodule_path }}/scripts/protect-xpro.py" --apply "${GITHUB_REPOSITORY}"

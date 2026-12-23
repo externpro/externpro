@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # protect-xpro: require the 'xpbuild-status' check on a repo's xpro branch.
-# xpbuildstatus.yml posts one stable context when each xpBuild run completes,
+# xpgate.yml's report job posts one stable context when each xpBuild run completes,
 # so branch protection can demand green builds before merge without tracking
 # per-repo platform subsets — the context is identical everywhere.
 #
@@ -9,7 +9,7 @@
 #   --apply: PUT protection requiring xpbuild-status (merges with any
 #            contexts the repo already requires; enforce_admins stays off —
 #            the repo owner may bypass, the tag gate is the last defense).
-#            refuses when xpbuildstatus.yml isn't on xpro yet — requiring a
+#            refuses when xpgate.yml isn't on xpro yet — requiring a
 #            check that can't post makes the branch unmergeable.
 # env: GH_TOKEN — needs Administration permission on the repo (XPRO_TOKEN).
 import json, subprocess, sys
@@ -49,9 +49,9 @@ def main():
     if not APPLY:
         print('%s: %s' % (repo, state))
         return
-    tmpl = ghj(['api', 'repos/%s/contents/.github/workflows/xpbuildstatus.yml?ref=xpro' % repo])
+    tmpl = ghj(['api', 'repos/%s/contents/.github/workflows/xpgate.yml?ref=xpro' % repo])
     if tmpl is None:
-        print('%s: %s — xpbuildstatus.yml not on xpro, skipped' % (repo, state))
+        print('%s: %s — xpgate.yml not on xpro, skipped' % (repo, state))
         return
     payload = {
         'required_status_checks': {'strict': False, 'contexts': sorted(set(ctxs) | {CTX})},

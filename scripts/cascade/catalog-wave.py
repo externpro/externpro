@@ -1063,7 +1063,7 @@ def main():
                 r['state'] = 'synced'
                 r['note'] = 'merged'
                 ACTED += 1
-                # a merged sync PR may have just landed xpbuildstatus.yml
+                # a merged sync PR may have just landed xpgate.yml
                 # on xpro — require its check before any later merge
                 # (protect-xpro audits first; no-op once required)
                 protect = os.path.join(os.path.dirname(__file__), '..', 'protect-xpro.py')

@@ -324,9 +324,12 @@ remove_deprecated_workflows() {
   # NOTE: migration sweep for workflows whose jobs moved into another
   # template — a consumer's stale copy would double-fire (xpcascade.yml
   # would report every release to the cascade coordinator a second
-  # time, duplicating seed dispatches). once no consumer repo still
-  # carries these files, this function and its list can be deleted
-  local deprecated=(xpcascade.yml)
+  # time, duplicating seed dispatches; xpbuildstatus.yml/xptag.yml jobs
+  # moved to xpgate.yml — stale copies would double-post xpbuild-status,
+  # double re-queue runs, and double-resolve tag candidates). once no
+  # consumer repo still carries these files, this function and its list
+  # can be deleted
+  local deprecated=(xpcascade.yml xpbuildstatus.yml xptag.yml)
   local name
   for name in "${deprecated[@]}"; do
     local workflow_file="$WORKFLOW_DIR/$name"
