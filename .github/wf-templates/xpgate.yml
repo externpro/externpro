@@ -74,7 +74,7 @@ jobs:
       -
         name: Resolve merged release:tag PR with green checks
         id: r
-        uses: externpro/externpro/.github/actions/tag-resolve@main
+        uses: externpro/externpro/.github/actions/tag-resolve@26.03
         env:
           GH_TOKEN: ${{ github.token }}
         with:
@@ -91,7 +91,7 @@ jobs:
       group: xpgate-tag
     permissions:
       contents: write
-    uses: externpro/externpro/.github/workflows/tag-release.yml@26.02.8
+    uses: externpro/externpro/.github/workflows/tag-release.yml@26.03
     with:
       merge_sha: ${{ needs.resolve.outputs.merge_sha }}
       pr_number: ${{ fromJSON(needs.resolve.outputs.pr_number) }}
