@@ -20,6 +20,12 @@
 - Commit message style: one-line subject ≤ ~60 chars (never wrapped), blank line, body wrapped ~72 cols. Trailer: `issue https://github.com/externpro/externpro/issues/<n>` when relevant.
 - No design-doc Q-references (Q17/§N-style) in code comments, issue/PR text, or commits — describe the concept in words.
 
+## Issues
+
+- Titles are terse `area: verb phrase` (e.g. `wf-templates: simplify and move to actions`) — no release-tracking metadata in the title.
+- Bodies are structured documents: a `#` headline, `##` sections (Problem/Approach), evidence links to runs, issues, and commits — not flat memos.
+- The `cascade` label marks issues that **are** waves (auto-generated tracking issues) — it is not a topic tag for work about cascade machinery. `enhancement`, `bug`, `add`, `update` are the working set.
+
 ## Tracking
 
 - **xpsync schedule is a work-detector, not a fleet sync** — the `sync` job gates on `event_name != 'schedule' || hook.outputs.work == 'true'`, so the nightly cron only reaches `sync-externpro` when the hook produced commits (or a residual `xpsync` delta exists). Hook-less repos get **no** template updates from the schedule — propagation is `workflow_dispatch`-driven (a `seed=syncs` wave or `gh workflow run xpsync.yml`), and sync PRs land on the default branch only when merged.
