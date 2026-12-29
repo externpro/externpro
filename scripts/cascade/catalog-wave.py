@@ -61,6 +61,12 @@ MERGE_PACE = int(os.environ.get('MERGE_PACE_SECONDS') or '5')
 MACOS_MIN = int(os.environ.get('MACOS_TIMEOUT_MIN') or '15')
 COLD_ADVANCE = int(os.environ.get('ADVANCE_COLD_SECONDS') or '300')
 CHAINED = os.environ.get('CHAINED_ADVANCE') == 'true'
+EVENT = os.environ.get('GITHUB_EVENT_NAME', '')
+# triggers that carry no payload other runs would not re-derive — safe
+# to drop when a newer run is queued behind. explicit ops (seeds,
+# member cascade-seed reports, fold/abort) always run
+PASSIVE = CHAINED or EVENT in ('schedule', 'pull_request') \
+    or (EVENT == 'workflow_dispatch' and not SEED)
 TRACKING_ISSUE = os.environ.get('TRACKING_ISSUE') or ''
 WAVE_REPOS = [r for r in re.split(r'[,\s]+', os.environ.get('WAVE_REPOS') or '') if r]
 # build-order's notification list — out-of-org dependents of wave
@@ -864,20 +870,23 @@ def queued_behind():
     wf = ref.split('@')[0].rsplit('/', 1)[-1] or 'cascade.yml'
     runs = ghj(['api', f'repos/{REPO}/actions/workflows/{wf}/runs'
                     '?per_page=15']) or {}
+    # pull_request runs only execute the merge-cleanup job — the wave
+    # job's `if` excludes them — so a queued one cannot supersede this
+    # pass
     return any(r.get('status') in ('queued', 'waiting', 'pending', 'requested')
+               and r.get('event') != 'pull_request'
                for r in runs.get('workflow_runs', []))
 
 
 def main():
     global LOCAL_TZ, ACTED
-    # stale-chain skip: a chained advance with anything queued behind it
+    # stale-pass skip: a passive run with a newer run queued behind it
     # is pure waste — the newer run re-renders the same table. skip the
-    # pass but still emit advance: the queued run may be a non-link
-    # trigger (pull_request close, schedule) that never chains, or a
-    # link that cancels or stale-skips itself — relying on it to
-    # continue the chain is how the wave goes silent. one extra link
-    # costs one issue read if it proves redundant
-    if CHAINED and queued_behind():
+    # pass but still emit advance: the queued run may be a trigger that
+    # never chains (member seed report) or a link that cancels or skips
+    # itself — relying on it to continue the chain is how the wave goes
+    # silent. one extra link costs one issue read if it proves redundant
+    if PASSIVE and queued_behind():
         out_path = os.environ.get('GITHUB_OUTPUT')
         if out_path:
             with open(out_path, 'a') as fh:
