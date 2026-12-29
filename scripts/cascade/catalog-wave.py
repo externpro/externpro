@@ -862,37 +862,38 @@ def dependents(seed_pkg, edges, pkgs):
     return out
 
 
-def queued_behind():
-    """true if a run of this workflow is already queued — the group is
-    FIFO so queued == newer, and every pass fully re-derives the table,
-    so this pass would be superseded before anyone reads it"""
+def queued_wave_runs():
+    """count of queued runs that would execute the wave job — the group
+    is FIFO so queued == newer, and every pass fully re-derives the
+    table. pull_request runs only execute the merge-cleanup job — the
+    wave job's `if` excludes them — so they can neither supersede a
+    pass nor continue the chain"""
     ref = os.environ.get('GITHUB_WORKFLOW_REF', '')
     wf = ref.split('@')[0].rsplit('/', 1)[-1] or 'cascade.yml'
     runs = ghj(['api', f'repos/{REPO}/actions/workflows/{wf}/runs'
                     '?per_page=15']) or {}
-    # pull_request runs only execute the merge-cleanup job — the wave
-    # job's `if` excludes them — so a queued one cannot supersede this
-    # pass
-    return any(r.get('status') in ('queued', 'waiting', 'pending', 'requested')
-               and r.get('event') != 'pull_request'
-               for r in runs.get('workflow_runs', []))
+    return sum(1 for r in runs.get('workflow_runs', [])
+               if r.get('status') in ('queued', 'waiting', 'pending',
+                                      'requested')
+               and r.get('event') != 'pull_request')
 
 
 def main():
     global LOCAL_TZ, ACTED
-    # stale-pass skip: a passive run with a newer run queued behind it
-    # is pure waste — the newer run re-renders the same table. skip the
-    # pass but still emit advance: the queued run may be a trigger that
-    # never chains (member seed report) or a link that cancels or skips
-    # itself — relying on it to continue the chain is how the wave goes
-    # silent. one extra link costs one issue read if it proves redundant
-    if PASSIVE and queued_behind():
-        out_path = os.environ.get('GITHUB_OUTPUT')
-        if out_path:
-            with open(out_path, 'a') as fh:
-                fh.write('advance=1\n')
-        print('stale advance — a newer run is queued; skipping the pass '
-              '(it re-derives the same table) but chaining anyway')
+    # stale-pass skip: a passive run is superseded when TWO OR MORE
+    # wave-capable runs are already queued — the deepest re-derives the
+    # same table. a lone queued run does NOT suppress a pass: the runs
+    # API has reported phantoms (wave #411 stalled 8h on one), and a
+    # lone sibling may be a duplicate chain's link. skipping also
+    # suppresses our advance: emitting it anyway lets duplicate chains
+    # self-perpetuate by mutually skipping (frozen table, churning
+    # chain — observed on #411); with 2+ wave-capable runs queued the
+    # chain continues through them — the tail run sees <2 queued and
+    # takes the pass. non-link skips must never spawn a chain anyway
+    if PASSIVE and queued_wave_runs() >= 2:
+        print('stale pass — 2+ wave runs queued; the newest re-derives '
+              'the same table and the queue itself keeps the chain '
+              'alive (also collapses duplicate chains)')
         sys.exit(0)
     LOCAL_TZ = actor_tz()
     prefixes, default_title = issue_prefixes()
