@@ -871,12 +871,19 @@ def queued_behind():
 def main():
     global LOCAL_TZ, ACTED
     # stale-chain skip: a chained advance with anything queued behind it
-    # is pure waste — the newer run re-renders the same table. exit
-    # without the advance output so no extra run is chained; the chain
-    # continues via the queued run's own pass
+    # is pure waste — the newer run re-renders the same table. skip the
+    # pass but still emit advance: the queued run may be a non-link
+    # trigger (pull_request close, schedule) that never chains, or a
+    # link that cancels or stale-skips itself — relying on it to
+    # continue the chain is how the wave goes silent. one extra link
+    # costs one issue read if it proves redundant
     if CHAINED and queued_behind():
-        print('stale advance — a newer run is queued; skipping '
-              '(it re-derives the same table)')
+        out_path = os.environ.get('GITHUB_OUTPUT')
+        if out_path:
+            with open(out_path, 'a') as fh:
+                fh.write('advance=1\n')
+        print('stale advance — a newer run is queued; skipping the pass '
+              '(it re-derives the same table) but chaining anyway')
         sys.exit(0)
     LOCAL_TZ = actor_tz()
     prefixes, default_title = issue_prefixes()
