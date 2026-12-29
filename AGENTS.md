@@ -25,6 +25,7 @@
 - Titles are terse `area: verb phrase` (e.g. `wf-templates: simplify and move to actions`) — no release-tracking metadata in the title.
 - Bodies are structured documents: a `#` headline, `##` sections (Problem/Approach), evidence links to runs, issues, and commits — not flat memos.
 - The `cascade` label marks issues that **are** waves (auto-generated tracking issues) — it is not a topic tag for work about cascade machinery. `enhancement`, `bug`, `add`, `update` are the working set.
+- Always linkify commit hashes and issue/PR references (`[`7b9f9c2`](https://github.com/externpro/externpro/commit/7b9f9c2)`, `[#414](https://github.com/externpro/externpro/issues/414)`) — never leave bare shas or `#N` refs.
 
 ## Tracking
 
